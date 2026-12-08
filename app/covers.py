@@ -1,0 +1,620 @@
+"""Загрузка и отрисовка обложек без внешних зависимостей."""
+
+from __future__ import annotations
+
+import hashlib
+from collections import OrderedDict
+
+from PySide6.QtCore import (
+    QEvent,
+    QObject,
+    QRectF,
+    QSize,
+    Qt,
+    QUrl,
+    Signal,
+)
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QImage,
+    QImageReader,
+    QLinearGradient,
+    QPainter,
+    QPainterPath,
+    QPalette,
+    QPixmap,
+)
+from PySide6.QtNetwork import (
+    QNetworkAccessManager,
+    QNetworkReply,
+    QNetworkRequest,
+)
+from PySide6.QtWidgets import QWidget
+
+from app.config import COVER_CACHE_DIR
+from app.workers import run_task
+
+
+class CoverLoader(QObject):
+    """Общий загрузчик обложек с кэшем в памяти и на диске."""
+
+    ready = Signal(str, QPixmap)
+
+    MEMORY_LIMIT_ITEMS = 512
+    MEMORY_LIMIT_BYTES = 64 * 1024 * 1024
+    # Готовые скруглённые обложки — то, что реально рисуется в плитках.
+    # Запас должен вмещать хотя бы пару экранов на 4K при масштабе 200 %.
+    RENDERED_LIMIT_ITEMS = 2048
+    RENDERED_LIMIT_BYTES = 192 * 1024 * 1024
+
+    def __init__(self, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self._nam = QNetworkAccessManager(self)
+        self._memory: OrderedDict[str, QPixmap] = OrderedDict()
+        self._memory_bytes = 0
+        self._rendered: OrderedDict[
+            tuple[str, int, int, float], QPixmap
+        ] = OrderedDict()
+        self._rendered_bytes = 0
+        self._pending: set[str] = set()
+        # Счётчики нужны, чтобы отменять декодирование обложек, которые
+        # успели уехать за пределы экрана во время быстрой прокрутки.
+        self._refs: dict[str, int] = {}
+        self._tokens: dict[str, int] = {}
+        self._token_seq = 0
+
+    @staticmethod
+    def key_for(url: str, size: str) -> str:
+        return f"{size}|{url}"
+
+    @staticmethod
+    def _estimated_bytes(pixmap: QPixmap) -> int:
+        return max(1, pixmap.width()) * max(1, pixmap.height()) * 4
+
+    def _remember(self, key: str, pixmap: QPixmap) -> None:
+        previous = self._memory.pop(key, None)
+        if previous is not None:
+            self._memory_bytes -= self._estimated_bytes(previous)
+        self._memory[key] = pixmap
+        self._memory_bytes += self._estimated_bytes(pixmap)
+        while len(self._memory) > 1 and (
+            len(self._memory) > self.MEMORY_LIMIT_ITEMS
+            or self._memory_bytes > self.MEMORY_LIMIT_BYTES
+        ):
+            _old_key, old_pixmap = self._memory.popitem(last=False)
+            self._memory_bytes -= self._estimated_bytes(old_pixmap)
+        self._memory_bytes = max(0, self._memory_bytes)
+
+    @staticmethod
+    def _rendered_key(
+        key: str,
+        side: int,
+        radius: int,
+        device_ratio: float,
+    ) -> tuple[tuple[str, int, int, float], int, int]:
+        ratio = max(1.0, float(device_ratio))
+        side = max(1, int(round(max(1, int(side)) * ratio)))
+        radius = max(0, int(round(max(0, int(radius)) * ratio)))
+        return (key, side, radius, round(ratio, 2)), side, radius
+
+    def rendered_cached(
+        self,
+        key: str,
+        side: int,
+        radius: int,
+        device_ratio: float = 1.0,
+    ) -> QPixmap | None:
+        """Уже готовая обложка без обращения к исходнику."""
+        cache_key, _side, _radius = self._rendered_key(
+            key, side, radius, device_ratio
+        )
+        cached = self._rendered.get(cache_key)
+        if cached is not None:
+            self._rendered.move_to_end(cache_key)
+        return cached
+
+    def rendered_cover(
+        self,
+        key: str,
+        side: int,
+        source: QPixmap,
+        radius: int,
+        device_ratio: float = 1.0,
+    ) -> QPixmap:
+        """Готовая скруглённая обложка для повторного использования.
+
+        Размер считается в физических пикселях экрана: иначе на экранах
+        с масштабом 125–200 % Qt растягивает готовую плитку и обложка
+        выглядит мыльной.
+        """
+        ratio = max(1.0, float(device_ratio))
+        cache_key, side, radius = self._rendered_key(
+            key, side, radius, ratio
+        )
+        cached = self._rendered.get(cache_key)
+        if cached is not None:
+            self._rendered.move_to_end(cache_key)
+            return cached
+
+        scaled = source.scaled(
+            side,
+            side,
+            Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+        x = max(0, (scaled.width() - side) // 2)
+        y = max(0, (scaled.height() - side) // 2)
+        cropped = scaled.copy(x, y, side, side)
+
+        target = QPixmap(side, side)
+        target.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(target)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        rect = QRectF(0, 0, side, side)
+        path = QPainterPath()
+        path.addRoundedRect(rect, radius, radius)
+        painter.setClipPath(path)
+        painter.drawPixmap(0, 0, cropped)
+        painter.setClipping(False)
+        painter.setPen(QColor(255, 255, 255, 14))
+        painter.drawPath(path)
+        painter.end()
+        target.setDevicePixelRatio(ratio)
+
+        self._rendered[cache_key] = target
+        self._rendered_bytes += self._estimated_bytes(target)
+        while len(self._rendered) > 1 and (
+            len(self._rendered) > self.RENDERED_LIMIT_ITEMS
+            or self._rendered_bytes > self.RENDERED_LIMIT_BYTES
+        ):
+            _old_key, old_pixmap = self._rendered.popitem(last=False)
+            self._rendered_bytes -= self._estimated_bytes(old_pixmap)
+        self._rendered_bytes = max(0, self._rendered_bytes)
+        return target
+
+    @staticmethod
+    def _parse_size(size: str) -> tuple[int, int]:
+        try:
+            width_text, height_text = size.split("x", 1)
+            return max(0, int(width_text)), max(0, int(height_text))
+        except (AttributeError, ValueError):
+            return 0, 0
+
+    @staticmethod
+    def _fit_image(image: QImage, size: str) -> QImage:
+        width, height = CoverLoader._parse_size(size)
+        if width <= 0 or height <= 0:
+            return image
+        if image.width() <= width and image.height() <= height:
+            return image
+        return image.scaled(
+            width,
+            height,
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+
+    @staticmethod
+    def _read_image(path: str, size: str) -> QImage | None:
+        reader = QImageReader(path)
+        reader.setAutoTransform(True)
+        width, height = CoverLoader._parse_size(size)
+        source_size = reader.size()
+        if (
+            source_size.isValid()
+            and width > 0
+            and height > 0
+            and (
+                source_size.width() > width
+                or source_size.height() > height
+            )
+        ):
+            reader.setScaledSize(
+                source_size.scaled(
+                    QSize(width, height),
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                )
+            )
+        image = reader.read()
+        if image.isNull():
+            return None
+        return CoverLoader._fit_image(image, size)
+
+    @staticmethod
+    def _decode_local(
+        key: str, token: int, path: str, size: str
+    ) -> tuple[str, int, QImage | None]:
+        try:
+            image = CoverLoader._read_image(path, size)
+        except Exception:  # noqa: BLE001
+            image = None
+        return key, token, image
+
+    @staticmethod
+    def _decode_path(
+        key: str, token: int, path: str, size: str
+    ) -> tuple[str, int, QImage | None]:
+        return CoverLoader._decode_local(key, token, path, size)
+
+    @staticmethod
+    def _decode_remote(
+        key: str,
+        token: int,
+        data: bytes,
+        size: str,
+        disk_path,  # noqa: ANN001
+    ) -> tuple[str, int, QImage | None]:
+        try:
+            image = QImage.fromData(data)
+            if image.isNull():
+                return key, token, None
+            image = CoverLoader._fit_image(image, size)
+            try:
+                disk_path.parent.mkdir(parents=True, exist_ok=True)
+                disk_path.write_bytes(data)
+            except OSError:
+                pass
+            return key, token, image
+        except Exception:  # noqa: BLE001
+            return key, token, None
+
+    @staticmethod
+    def _generate(
+        key: str, token: int, url: str, size: str
+    ) -> tuple[str, int, QImage | None]:
+        """Рисует детерминированную обложку, если тегов и картинок нет."""
+        try:
+            width, height = CoverLoader._parse_size(size)
+            width = min(max(1, width), 600)
+            height = min(max(1, height), 600)
+            payload = url[len("generated-cover:") :]
+            digest, _sep, label = payload.partition("|")
+            try:
+                number = int(digest[:6], 16)
+            except ValueError:
+                number = 0
+            hue = number % 360
+            first = QColor.fromHsv(
+                hue, 115 + number % 40, 80 + number % 35
+            )
+            second = QColor.fromHsv(
+                (hue + 38) % 360, 145, 58 + number % 30
+            )
+            image = QImage(
+                width,
+                height,
+                QImage.Format.Format_ARGB32_Premultiplied,
+            )
+            painter = QPainter(image)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            gradient = QLinearGradient(0, 0, width, height)
+            gradient.setColorAt(0.0, first)
+            gradient.setColorAt(1.0, second)
+            painter.fillRect(image.rect(), gradient)
+            painter.setPen(QColor(255, 255, 255, 28))
+            painter.setBrush(QColor(255, 255, 255, 24))
+            circle = max(width, height) * 0.46
+            painter.drawEllipse(
+                QRectF(
+                    width / 2 - circle / 2,
+                    height / 2 - circle / 2,
+                    circle,
+                    circle,
+                )
+            )
+            font = QFont("Segoe UI")
+            font.setPixelSize(max(18, int(min(width, height) * 0.30)))
+            font.setBold(True)
+            painter.setFont(font)
+            painter.setPen(QColor(255, 255, 255, 220))
+            painter.drawText(
+                image.rect(),
+                Qt.AlignmentFlag.AlignCenter,
+                label or "♪",
+            )
+            painter.end()
+            return key, token, image
+        except Exception:  # noqa: BLE001
+            return key, token, None
+
+    def request(self, url: str, size: str = "200x200") -> None:
+        if not url:
+            return
+        key = self.key_for(url, size)
+        cached = self._memory.get(key)
+        if cached is not None:
+            self._memory.move_to_end(key)
+            self.ready.emit(key, cached)
+            return
+        self._refs[key] = self._refs.get(key, 0) + 1
+        if key in self._pending:
+            return
+        self._pending.add(key)
+        self._token_seq += 1
+        token = self._token_seq
+        self._tokens[key] = token
+        self._start_load(key, url, size, token)
+
+    def release_key(self, key: str) -> None:
+        """Отменяет загрузку, если обложка больше никому не нужна."""
+        if not key:
+            return
+        refs = self._refs.get(key, 0)
+        if refs <= 0:
+            return
+        if refs > 1:
+            self._refs[key] = refs - 1
+            return
+        self._drop_pending(key)
+
+    def _drop_pending(self, key: str) -> None:
+        self._refs.pop(key, None)
+        self._pending.discard(key)
+        self._tokens.pop(key, None)
+
+    def _start_load(
+        self, key: str, url: str, size: str, token: int
+    ) -> None:
+        if url.startswith("local-cover:"):
+            path = url[len("local-cover:") :]
+            run_task(
+                self._decode_local,
+                key,
+                token,
+                path,
+                size,
+                on_done=self._on_image_loaded,
+            )
+            return
+        if url.startswith("generated-cover:"):
+            run_task(
+                self._generate,
+                key,
+                token,
+                url,
+                size,
+                on_done=self._on_image_loaded,
+            )
+            return
+
+        digest = hashlib.md5(key.encode("utf-8")).hexdigest()  # noqa: S324
+        disk_path = COVER_CACHE_DIR / f"{digest}.img"
+        if disk_path.exists():
+            run_task(
+                self._decode_path,
+                key,
+                token,
+                str(disk_path),
+                size,
+                on_done=self._on_image_loaded,
+            )
+            return
+
+        request = QNetworkRequest(QUrl(url))
+        request.setAttribute(
+            QNetworkRequest.Attribute.RedirectPolicyAttribute,
+            QNetworkRequest.RedirectPolicy.NoLessSafeRedirectPolicy,
+        )
+        request.setRawHeader(b"User-Agent", b"KiroshiPlayer/1.0")
+        reply = self._nam.get(request)
+        reply.finished.connect(
+            lambda: self._on_finished(
+                key, disk_path, reply, token, size
+            )
+        )
+
+    def _on_image_loaded(self, payload) -> None:  # noqa: ANN001
+        if not isinstance(payload, tuple) or len(payload) != 3:
+            return
+        key, token, image = payload
+        if key not in self._pending or self._tokens.get(key) != token:
+            return
+        self._drop_pending(key)
+        if image is None or image.isNull():
+            return
+        pixmap = QPixmap.fromImage(image)
+        if pixmap.isNull():
+            return
+        self._remember(key, pixmap)
+        self.ready.emit(key, pixmap)
+
+    def _on_finished(
+        self,
+        key: str,
+        disk_path,  # noqa: ANN001
+        reply: QNetworkReply,
+        token: int,
+        size: str,
+    ) -> None:
+        try:
+            if self._tokens.get(key) != token:
+                return
+            if reply.error() != QNetworkReply.NetworkError.NoError:
+                self._drop_pending(key)
+                return
+            data = bytes(reply.readAll().data())
+            if not data:
+                self._drop_pending(key)
+                return
+            run_task(
+                self._decode_remote,
+                key,
+                token,
+                data,
+                size,
+                disk_path,
+                on_done=self._on_image_loaded,
+            )
+        finally:
+            reply.deleteLater()
+
+    def cleanup(self) -> None:
+        self._memory.clear()
+        self._memory_bytes = 0
+        self._rendered.clear()
+        self._rendered_bytes = 0
+        self._pending.clear()
+        self._refs.clear()
+        self._tokens.clear()
+
+
+class CoverView(QWidget):
+    """Обложка со скруглёнными углами и аккуратным плейсхолдером."""
+
+    pixmapChanged = Signal(QPixmap)
+
+    def __init__(
+        self,
+        loader: CoverLoader,
+        size: int = 48,
+        radius: int = 10,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._loader = loader
+        self._radius = radius
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
+        palette = self.palette()
+        palette.setColor(
+            QPalette.ColorRole.Window, Qt.GlobalColor.transparent
+        )
+        palette.setColor(
+            QPalette.ColorRole.Base, Qt.GlobalColor.transparent
+        )
+        self.setPalette(palette)
+        self.setAutoFillBackground(False)
+        self._pixmap: QPixmap | None = None
+        self._rendered: QPixmap | None = None
+        self._key = ""
+        self._url = ""
+        self._size = "200x200"
+        self._requested = False
+        self.setFixedSize(size, size)
+        loader.ready.connect(self._on_ready)
+
+    def set_url(self, url: str, size: str = "200x200") -> None:
+        key = CoverLoader.key_for(url, size) if url else ""
+        if key == self._key:
+            return
+        self._release_request()
+        self._key = key
+        self._url = url
+        self._size = size
+        self._pixmap = None
+        self._rendered = None
+        if key:
+            self._try_cached_rendered()
+            if self._rendered is None:
+                self._ensure_source()
+        self.update()
+
+    def set_pixmap(self, pixmap: QPixmap | None) -> None:
+        self._release_request()
+        self._key = ""
+        self._url = ""
+        self._pixmap = pixmap
+        self._rendered = None
+        self.update()
+        if pixmap is not None and not pixmap.isNull():
+            self.pixmapChanged.emit(pixmap)
+
+    def clear(self) -> None:
+        """Забывает обложку и отменяет её загрузку (для пула плиток)."""
+        self._release_request()
+        self._key = ""
+        self._url = ""
+        self._pixmap = None
+        self._rendered = None
+        self.update()
+
+    def _release_request(self) -> None:
+        if self._key and self._requested:
+            self._loader.release_key(self._key)
+        self._requested = False
+
+    def _ensure_source(self) -> None:
+        if self._pixmap is not None or not self._key or self._requested:
+            return
+        self._requested = True
+        self._loader.request(self._url, self._size)
+
+    def _try_cached_rendered(self) -> bool:
+        if not self._key or self.width() <= 0:
+            return False
+        pixmap = self._loader.rendered_cached(
+            self._key,
+            self.width(),
+            self._radius,
+            self.devicePixelRatioF(),
+        )
+        if pixmap is None:
+            return False
+        self._rendered = pixmap
+        return True
+
+    def _on_ready(self, key: str, pixmap: QPixmap) -> None:
+        if key != self._key:
+            return
+        self._requested = False
+        self._pixmap = pixmap
+        self._rendered = None
+        self.update()
+        self.pixmapChanged.emit(pixmap)
+
+    def _build_rendered(self) -> QPixmap:
+        assert self._pixmap is not None
+        return self._loader.rendered_cover(
+            self._key,
+            self.width(),
+            self._pixmap,
+            self._radius,
+            self.devicePixelRatioF(),
+        )
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._rendered = None
+        if not self._try_cached_rendered():
+            self._ensure_source()
+
+    def event(self, event) -> None:  # noqa: N802, ANN001
+        if event.type() == QEvent.Type.Destroy:
+            self._release_request()
+            self._key = ""
+        return super().event(event)
+
+    def paintEvent(self, event) -> None:  # noqa: ANN001, N802
+        if self._rendered is None and self._pixmap is not None:
+            self._rendered = self._build_rendered()
+            # Исходник больше не нужен: в памяти остаётся только готовая
+            # скруглённая обложка нужного размера.
+            self._pixmap = None
+        if self._rendered is None and not self._try_cached_rendered():
+            self._ensure_source()
+        if self._rendered is not None:
+            painter = QPainter(self)
+            painter.drawPixmap(0, 0, self._rendered)
+            painter.end()
+            return
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        rect = QRectF(0, 0, self.width(), self.height())
+        path = QPainterPath()
+        path.addRoundedRect(rect, self._radius, self._radius)
+
+        gradient = QLinearGradient(0, 0, self.width(), self.height())
+        gradient.setColorAt(0.0, QColor("#24242D"))
+        gradient.setColorAt(1.0, QColor("#15151B"))
+        painter.fillPath(path, gradient)
+        painter.setPen(QColor("#4A4A56"))
+        font = QFont("Segoe UI Symbol")
+        font.setPixelSize(max(14, int(self.height() * 0.4)))
+        painter.setFont(font)
+        painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, "♪")
+        painter.setPen(QColor(255, 255, 255, 12))
+        painter.drawPath(path)

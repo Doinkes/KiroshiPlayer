@@ -1,0 +1,779 @@
+"""Хранение настроек и путей приложения."""
+
+from __future__ import annotations
+
+import copy
+import json
+import logging
+import os
+import platform
+from pathlib import Path
+from typing import Any
+
+from app import secure
+from app.bookmarks import (
+    empty_bookmarks,
+    empty_string_bookmarks,
+    normalize_bookmarks,
+    normalize_string_bookmarks,
+)
+from app.downloads import (
+    DEFAULT_TEMPLATE as DEFAULT_DOWNLOAD_TEMPLATE,
+)
+from app.downloads import (
+    normalize_mode,
+    normalize_template,
+)
+
+APP_ID = "KiroshiPlayer"
+APP_NAME = "Kiroshi Player"
+APP_VERSION = "1.0.0"
+APP_AUTHOR = "Johnny Silverhand"
+DEVICE_NAME_LIMIT = 48
+
+logger = logging.getLogger("kiroshi.config")
+
+
+def device_display_name() -> str:
+    """Имя устройства для списка доверенных устройств Яндекс ID.
+
+    Используем имя компьютера: оно уже уникально для устройства и
+    выглядит как обычная запись вроде ``DESKTOP-PIDTBUM``. Если систему
+    определить не удалось, остаётся нейтральное «Windows».
+    """
+    raw = (
+        os.environ.get("COMPUTERNAME")
+        or os.environ.get("HOSTNAME")
+        or platform.node()
+        or ""
+    )
+    host = " ".join(str(raw).split())
+    host = "".join(char for char in host if char.isprintable())
+    host = host.strip(" .")
+    if not host:
+        host = "Windows"
+    return host[:DEVICE_NAME_LIMIT]
+
+
+def _roaming_dir() -> Path:
+    base = os.environ.get("APPDATA")
+    return Path(base) if base else Path.home() / ".config"
+
+
+def _local_dir() -> Path:
+    base = os.environ.get("LOCALAPPDATA")
+    return Path(base) if base else Path.home() / ".cache"
+
+
+CONFIG_DIR = _roaming_dir() / APP_ID
+CACHE_DIR = _local_dir() / APP_ID
+
+
+CONFIG_PATH = CONFIG_DIR / "config.json"
+RUNTIME_DIR = CACHE_DIR / "runtime"
+COVER_CACHE_DIR = CACHE_DIR / "covers"
+TRACK_CACHE_DIR = CACHE_DIR / "tracks"
+DEFAULT_DOWNLOAD_DIR = Path.home() / "Downloads" / "KiroshiPlayer"
+
+CACHE_LIMIT_BYTES = 1_500_000_000  # 1.5 ГБ
+COVER_CACHE_LIMIT_BYTES = 120_000_000  # 120 МБ
+
+
+def ensure_dirs() -> None:
+    for path in (CONFIG_DIR, RUNTIME_DIR, COVER_CACHE_DIR, TRACK_CACHE_DIR):
+        path.mkdir(parents=True, exist_ok=True)
+
+
+class Settings:
+    """Небольшое JSON-хранилище настроек."""
+
+    DEFAULTS: dict[str, Any] = {
+        "token": None,
+        "volume": 70,
+        "download_dir": str(DEFAULT_DOWNLOAD_DIR),
+        "likes_page_size": 200,
+        "likes_view": "cover",
+        "likes_tiles_in_groups": False,
+        "likes_tile_size": 220,
+        "search_tile_size": 220,
+        "search_tiles_in_groups": False,
+        "albums_tile_size": 220,
+        "likes_bookmarks_only": False,
+        "bookmarks": empty_bookmarks(),
+        "stream_quality": "hi-res",
+        "equalizer_visible": True,
+        "theme": "dark",
+        "wave_track_id": 0,
+        "wave_position": 0,
+        "wave_saved_at": 0,
+        "wave_uid": "",
+        "disk_track_path": "",
+        "disk_position": 0,
+        "disk_saved_at": 0,
+        "wave_seed_id": 0,
+        "wave_seed_title": "",
+        "wave_mode": "track",
+        "wave_artist_id": 0,
+        "delete_unliked_downloads": False,
+        "pinned_waves": [],
+        "autostart": False,
+        "autoplay_on_start": False,
+        "remember_position": True,
+        "download_likes_on_start": False,
+        "offline_mode": False,
+        "download_layout": "album",
+        "download_template": DEFAULT_DOWNLOAD_TEMPLATE,
+        "download_covers": True,
+        "disk_music_dir": "",
+        "disk_view": "folders",
+        "disk_nav": [],
+        "disk_tiles_in_groups": False,
+        "disk_tile_size": 220,
+        "disk_bookmarks": empty_string_bookmarks(),
+        "disk_bookmarks_only": False,
+        "audio_device": "",
+        "audio_tempo_engine": "auto",
+    }
+
+    def __init__(self, ephemeral: bool = False) -> None:
+        self._ephemeral = ephemeral
+        self._data: dict[str, Any] = dict(self.DEFAULTS)
+        self.last_save_error = ""
+        self._token_persisted = True
+        if not ephemeral:
+            self.load()
+
+    def load(self) -> None:
+        try:
+            if CONFIG_PATH.exists():
+                data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    self._data.update(data)
+        except Exception:
+            pass
+        self._seal_token()
+
+    def _seal_token(self) -> None:
+        """Шифрует токен, сохранённый старыми версиями открытым текстом."""
+        token = self._data.get("token")
+        if (
+            not isinstance(token, str)
+            or not token
+            or secure.is_sealed(token)
+        ):
+            return
+        sealed = secure.protect(token)
+        if sealed:
+            self._data["token"] = sealed
+            if not self.save():
+                self._drop_config_file()
+            return
+        logger.warning(
+            "DPAPI недоступен: незашифрованный токен удалён из конфигурации"
+        )
+        self._token_persisted = False
+        self._data["token"] = None
+        if not self.save():
+            self._drop_config_file()
+
+    @staticmethod
+    def _drop_config_file() -> None:
+        """Последний рубеж: не оставлять открытый токен на диске."""
+        try:
+            CONFIG_PATH.unlink(missing_ok=True)
+        except OSError as exc:
+            logger.error(
+                "не удалось удалить конфигурацию с незащищённым токеном: %s",
+                exc,
+            )
+
+    def save(self) -> bool:
+        if self._ephemeral:
+            self.last_save_error = ""
+            return True
+        try:
+            CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+            tmp = CONFIG_PATH.with_suffix(".json.tmp")
+            tmp.write_text(
+                json.dumps(self._data, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+            tmp.replace(CONFIG_PATH)
+            self.last_save_error = ""
+            return True
+        except Exception as exc:  # noqa: BLE001
+            self.last_save_error = str(exc)
+            logger.warning("не удалось сохранить настройки: %s", exc)
+            return False
+
+    RESET_KEEP = {
+        "token",
+        "bookmarks",
+        "pinned_waves",
+        "offline_mode",
+        "download_dir",
+        "download_layout",
+        "download_template",
+        "download_covers",
+        "delete_unliked_downloads",
+        "disk_music_dir",
+        "disk_bookmarks",
+        "disk_bookmarks_only",
+    }
+
+    def reset_app_settings(self) -> None:
+        """Сбрасывает параметры приложения, сохраняя вход и личные данные."""
+        for key, value in self.DEFAULTS.items():
+            if key in self.RESET_KEEP:
+                continue
+            self._data[key] = copy.deepcopy(value)
+        self.save()
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return self._data.get(key, default)
+
+    def set(self, key: str, value: Any, save: bool = True) -> bool:
+        if self._data.get(key) == value:
+            return True
+        self._data[key] = value
+        if save:
+            return self.save()
+        return True
+
+    @property
+    def token(self) -> str | None:
+        token = self._data.get("token")
+        if not isinstance(token, str) or not token:
+            return None
+        if secure.is_sealed(token):
+            return secure.unprotect(token)
+        return token
+
+    @property
+    def token_persisted(self) -> bool:
+        return self._token_persisted
+
+    @token.setter
+    def token(self, value: str | None) -> None:
+        if not value:
+            self._token_persisted = True
+            self.set("token", None)
+            return
+        sealed = secure.protect(value)
+        if not sealed:
+            # Никогда не пишем токен открытым текстом.
+            self._token_persisted = False
+            logger.warning(
+                "DPAPI недоступен: токен не сохранён на диск"
+            )
+            self.set("token", None)
+            if self.last_save_error:
+                self._drop_config_file()
+            return
+        self._token_persisted = True
+        self.set("token", sealed)
+        if self.last_save_error:
+            self._drop_config_file()
+
+    @property
+    def volume(self) -> int:
+        try:
+            return max(0, min(100, int(self._data.get("volume", 70))))
+        except (TypeError, ValueError):
+            return 70
+
+    @volume.setter
+    def volume(self, value: int) -> None:
+        self.set("volume", max(0, min(100, int(value))))
+
+    @property
+    def download_dir(self) -> Path:
+        raw = self._data.get("download_dir")
+        return Path(raw) if raw else DEFAULT_DOWNLOAD_DIR
+
+    @property
+    def download_target(self) -> Path:
+        base = self.download_dir
+        if base.name.lower() in {
+            "kiroshiplayer",
+            "kiroshi player",
+        }:
+            return base
+        return base / "KiroshiPlayer"
+
+    @download_dir.setter
+    def download_dir(self, value: Path | str) -> None:
+        self.set("download_dir", str(value))
+
+    @property
+    def stream_quality(self) -> str:
+        value = self._data.get("stream_quality")
+        if value == "high":
+            return "mid"
+        if value == "normal":
+            return "low"
+        if value in {"low", "mid", "hi-res"}:
+            return value
+        return "mid"
+
+    @stream_quality.setter
+    def stream_quality(self, value: str) -> None:
+        if value not in {"low", "mid", "hi-res"}:
+            value = "mid"
+        self.set("stream_quality", value)
+
+    @property
+    def equalizer_visible(self) -> bool:
+        return bool(self._data.get("equalizer_visible", True))
+
+    @equalizer_visible.setter
+    def equalizer_visible(self, value: bool) -> None:
+        self.set("equalizer_visible", bool(value))
+
+    @property
+    def wave_track_id(self) -> int:
+        try:
+            return max(0, int(self._data.get("wave_track_id") or 0))
+        except (TypeError, ValueError):
+            return 0
+
+    @wave_track_id.setter
+    def wave_track_id(self, value: int) -> None:
+        self.set("wave_track_id", max(0, int(value)))
+
+    @property
+    def wave_position(self) -> int:
+        try:
+            return max(0, int(self._data.get("wave_position") or 0))
+        except (TypeError, ValueError):
+            return 0
+
+    @wave_position.setter
+    def wave_position(self, value: int) -> None:
+        self.set("wave_position", max(0, int(value)))
+
+    @property
+    def wave_saved_at(self) -> float:
+        try:
+            return max(0.0, float(self._data.get("wave_saved_at") or 0))
+        except (TypeError, ValueError):
+            return 0.0
+
+    @wave_saved_at.setter
+    def wave_saved_at(self, value: float) -> None:
+        self.set("wave_saved_at", max(0.0, float(value)))
+
+    @property
+    def wave_uid(self) -> str:
+        value = self._data.get("wave_uid")
+        return value.strip() if isinstance(value, str) else ""
+
+    @wave_uid.setter
+    def wave_uid(self, value: str) -> None:
+        self.set("wave_uid", (value or "").strip()[:64])
+
+    @property
+    def disk_track_path(self) -> str:
+        value = self._data.get("disk_track_path")
+        return value.strip() if isinstance(value, str) else ""
+
+    @disk_track_path.setter
+    def disk_track_path(self, value: str) -> None:
+        self.set("disk_track_path", str(value or "").strip())
+
+    @property
+    def disk_position(self) -> int:
+        try:
+            return max(0, int(self._data.get("disk_position") or 0))
+        except (TypeError, ValueError):
+            return 0
+
+    @disk_position.setter
+    def disk_position(self, value: int) -> None:
+        self.set("disk_position", max(0, int(value)))
+
+    @property
+    def disk_saved_at(self) -> float:
+        try:
+            return max(0.0, float(self._data.get("disk_saved_at") or 0))
+        except (TypeError, ValueError):
+            return 0.0
+
+    @disk_saved_at.setter
+    def disk_saved_at(self, value: float) -> None:
+        self.set("disk_saved_at", max(0.0, float(value)))
+
+    @property
+    def wave_seed_id(self) -> int:
+        try:
+            return max(0, int(self._data.get("wave_seed_id") or 0))
+        except (TypeError, ValueError):
+            return 0
+
+    @wave_seed_id.setter
+    def wave_seed_id(self, value: int) -> None:
+        self.set("wave_seed_id", max(0, int(value)))
+
+    @property
+    def wave_seed_title(self) -> str:
+        value = self._data.get("wave_seed_title")
+        return value.strip() if isinstance(value, str) else ""
+
+    @wave_seed_title.setter
+    def wave_seed_title(self, value: str) -> None:
+        text = (value or "").strip()[:300]
+        self.set("wave_seed_title", text)
+
+    @property
+    def wave_mode(self) -> str:
+        value = self._data.get("wave_mode")
+        if value in {"track", "artist_radio", "artist_only"}:
+            return str(value)
+        return "track"
+
+    @wave_mode.setter
+    def wave_mode(self, value: str) -> None:
+        mode = value if value in {"track", "artist_radio", "artist_only"} else "track"
+        self.set("wave_mode", mode)
+
+    @property
+    def wave_artist_id(self) -> int:
+        try:
+            return max(0, int(self._data.get("wave_artist_id") or 0))
+        except (TypeError, ValueError):
+            return 0
+
+    @wave_artist_id.setter
+    def wave_artist_id(self, value: int) -> None:
+        self.set("wave_artist_id", max(0, int(value)))
+
+    @property
+    def pinned_waves(self) -> list[dict]:
+        raw = self._data.get("pinned_waves")
+        if not isinstance(raw, list):
+            return []
+        pins: list[dict] = []
+        seen: set[int] = set()
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            try:
+                seed_id = max(0, int(item.get("id") or 0))
+            except (TypeError, ValueError):
+                continue
+            if not seed_id or seed_id in seen:
+                continue
+            seen.add(seed_id)
+            pins.append(
+                {
+                    "id": seed_id,
+                    "title": str(item.get("title") or "")[:300],
+                    "artist": str(item.get("artist") or "")[:300],
+                    "cover": str(item.get("cover") or "")[:2000],
+                }
+            )
+        return pins
+
+    def set_pinned_waves(self, pins: list[dict]) -> None:
+        self.set("pinned_waves", pins[:64])
+
+    @property
+    def theme(self) -> str:
+        value = self._data.get("theme")
+        return value if value in {"dark", "light"} else "dark"
+
+    @theme.setter
+    def theme(self, value: str) -> None:
+        self.set("theme", value if value in {"dark", "light"} else "dark")
+
+    @property
+    def autostart(self) -> bool:
+        return bool(self._data.get("autostart", False))
+
+    @autostart.setter
+    def autostart(self, value: bool) -> None:
+        self.set("autostart", bool(value))
+
+    @property
+    def autoplay_on_start(self) -> bool:
+        return bool(self._data.get("autoplay_on_start", False))
+
+    @autoplay_on_start.setter
+    def autoplay_on_start(self, value: bool) -> None:
+        self.set("autoplay_on_start", bool(value))
+
+    @property
+    def remember_position(self) -> bool:
+        return bool(self._data.get("remember_position", True))
+
+    @remember_position.setter
+    def remember_position(self, value: bool) -> None:
+        self.set("remember_position", bool(value))
+        if not value:
+            self.clear_saved_track()
+
+    @property
+    def download_likes_on_start(self) -> bool:
+        return bool(self._data.get("download_likes_on_start", False))
+
+    @download_likes_on_start.setter
+    def download_likes_on_start(self, value: bool) -> None:
+        self.set("download_likes_on_start", bool(value))
+
+    @property
+    def delete_unliked_downloads(self) -> bool:
+        return bool(self._data.get("delete_unliked_downloads", False))
+
+    @delete_unliked_downloads.setter
+    def delete_unliked_downloads(self, value: bool) -> None:
+        self.set("delete_unliked_downloads", bool(value))
+
+    @property
+    def likes_view(self) -> str:
+        value = str(self._data.get("likes_view") or "").strip().lower()
+        return (
+            value
+            if value in {"list", "albums", "artists", "cover"}
+            else "cover"
+        )
+
+    @likes_view.setter
+    def likes_view(self, value: str) -> None:
+        value = str(value or "").strip().lower()
+        if value not in {"list", "albums", "artists", "cover"}:
+            value = "cover"
+        self.set("likes_view", value)
+
+    @property
+    def likes_bookmarks_only(self) -> bool:
+        return bool(self._data.get("likes_bookmarks_only", False))
+
+    @likes_bookmarks_only.setter
+    def likes_bookmarks_only(self, value: bool) -> None:
+        self.set("likes_bookmarks_only", bool(value))
+
+    @property
+    def likes_tiles_in_groups(self) -> bool:
+        return bool(self._data.get("likes_tiles_in_groups", False))
+
+    @likes_tiles_in_groups.setter
+    def likes_tiles_in_groups(self, value: bool) -> None:
+        self.set("likes_tiles_in_groups", bool(value))
+
+    @property
+    def likes_tile_size(self) -> int:
+        return max(
+            150, min(420, int(self._data.get("likes_tile_size", 220)))
+        )
+
+    @likes_tile_size.setter
+    def likes_tile_size(self, value: int) -> None:
+        self.set("likes_tile_size", max(150, min(420, int(value))))
+
+    @property
+    def search_tile_size(self) -> int:
+        return max(
+            150, min(420, int(self._data.get("search_tile_size", 220)))
+        )
+
+    @search_tile_size.setter
+    def search_tile_size(self, value: int) -> None:
+        self.set("search_tile_size", max(150, min(420, int(value))))
+
+    @property
+    def search_tiles_in_groups(self) -> bool:
+        return bool(self._data.get("search_tiles_in_groups", False))
+
+    @search_tiles_in_groups.setter
+    def search_tiles_in_groups(self, value: bool) -> None:
+        self.set("search_tiles_in_groups", bool(value))
+
+    @property
+    def albums_tile_size(self) -> int:
+        return max(
+            150, min(420, int(self._data.get("albums_tile_size", 220)))
+        )
+
+    @albums_tile_size.setter
+    def albums_tile_size(self, value: int) -> None:
+        self.set("albums_tile_size", max(150, min(420, int(value))))
+
+    @property
+    def disk_view(self) -> str:
+        value = str(self._data.get("disk_view") or "").strip().lower()
+        return (
+            value
+            if value in {"list", "cover", "albums", "artists", "folders"}
+            else "folders"
+        )
+
+    @disk_view.setter
+    def disk_view(self, value: str) -> None:
+        value = str(value or "").strip().lower()
+        if value not in {"list", "cover", "albums", "artists", "folders"}:
+            value = "folders"
+        self.set("disk_view", value)
+
+    @property
+    def disk_nav(self) -> list[dict]:
+        value = self._data.get("disk_nav")
+        if not isinstance(value, list):
+            return []
+        return [
+            dict(item)
+            for item in value
+            if isinstance(item, dict)
+        ]
+
+    @property
+    def disk_tiles_in_groups(self) -> bool:
+        return bool(self._data.get("disk_tiles_in_groups", False))
+
+    @disk_tiles_in_groups.setter
+    def disk_tiles_in_groups(self, value: bool) -> None:
+        self.set("disk_tiles_in_groups", bool(value))
+
+    @property
+    def disk_tile_size(self) -> int:
+        return max(
+            150, min(420, int(self._data.get("disk_tile_size", 220)))
+        )
+
+    @disk_tile_size.setter
+    def disk_tile_size(self, value: int) -> None:
+        self.set("disk_tile_size", max(150, min(420, int(value))))
+
+    @disk_nav.setter
+    def disk_nav(self, value) -> None:
+        self.set(
+            "disk_nav",
+            [
+                dict(item)
+                for item in (value or [])
+                if isinstance(item, dict)
+            ],
+        )
+
+    @property
+    def bookmarks(self) -> dict[str, list]:
+        return normalize_bookmarks(self._data.get("bookmarks"))
+
+    @bookmarks.setter
+    def bookmarks(self, value: Any) -> None:
+        self.set("bookmarks", normalize_bookmarks(value))
+
+    @property
+    def offline_mode(self) -> bool:
+        return bool(self._data.get("offline_mode", False))
+
+    @offline_mode.setter
+    def offline_mode(self, value: bool) -> None:
+        self.set("offline_mode", bool(value))
+
+    def clear_saved_track(self) -> None:
+        self._data["wave_track_id"] = 0
+        self._data["wave_position"] = 0
+        self._data["wave_saved_at"] = 0
+        self._data["disk_track_path"] = ""
+        self._data["disk_position"] = 0
+        self._data["disk_saved_at"] = 0
+        self.save()
+
+    @property
+    def download_layout(self) -> str:
+        return normalize_mode(str(self._data.get("download_layout") or ""))
+
+    @download_layout.setter
+    def download_layout(self, value: str) -> None:
+        self.set("download_layout", normalize_mode(value))
+
+    @property
+    def download_template(self) -> str:
+        return normalize_template(self._data.get("download_template"))
+
+    @download_template.setter
+    def download_template(self, value: str) -> None:
+        self.set("download_template", normalize_template(value))
+
+    @property
+    def disk_music_dir(self) -> Path | None:
+        raw = str(self._data.get("disk_music_dir") or "").strip()
+        return Path(raw) if raw else None
+
+    @disk_music_dir.setter
+    def disk_music_dir(self, value: Path | str | None) -> None:
+        self.set("disk_music_dir", str(value) if value else "")
+
+    @property
+    def disk_bookmarks(self) -> dict[str, list]:
+        return normalize_string_bookmarks(self._data.get("disk_bookmarks"))
+
+    @disk_bookmarks.setter
+    def disk_bookmarks(self, value: Any) -> None:
+        self.set("disk_bookmarks", normalize_string_bookmarks(value))
+
+    @property
+    def disk_bookmarks_only(self) -> bool:
+        return bool(self._data.get("disk_bookmarks_only", False))
+
+    @disk_bookmarks_only.setter
+    def disk_bookmarks_only(self, value: bool) -> None:
+        self.set("disk_bookmarks_only", bool(value))
+
+    @property
+    def download_covers(self) -> bool:
+        return bool(self._data.get("download_covers", True))
+
+    @download_covers.setter
+    def download_covers(self, value: bool) -> None:
+        self.set("download_covers", bool(value))
+
+    @property
+    def tempo_engine(self) -> str:
+        value = self._data.get("audio_tempo_engine")
+        return value if value in {"auto", "bass", "qt"} else "auto"
+
+    @tempo_engine.setter
+    def tempo_engine(self, value: str) -> None:
+        if value not in {"auto", "bass", "qt"}:
+            value = "auto"
+        self.set("audio_tempo_engine", value)
+
+    @property
+    def audio_device(self) -> str:
+        value = self._data.get("audio_device")
+        return value if isinstance(value, str) else ""
+
+    @audio_device.setter
+    def audio_device(self, value: str) -> None:
+        self.set("audio_device", (value or "").strip()[:256])
+
+
+def trim_track_cache(limit: int = CACHE_LIMIT_BYTES) -> None:
+    """Удаляет самые старые файлы кэша, если он превысил лимит."""
+    _trim_dir(TRACK_CACHE_DIR, "*", limit)
+
+
+def trim_cover_cache(limit: int = COVER_CACHE_LIMIT_BYTES) -> None:
+    """То же для кэша обложек."""
+    _trim_dir(COVER_CACHE_DIR, "*.img", limit)
+
+
+def _trim_dir(directory: Path, pattern: str, limit: int) -> None:
+    try:
+        files = [p for p in directory.glob(pattern) if p.is_file()]
+        total = sum(p.stat().st_size for p in files)
+        if total <= limit:
+            return
+        files.sort(key=lambda p: p.stat().st_mtime)
+        for path in files:
+            if total <= limit:
+                break
+            try:
+                size = path.stat().st_size
+                path.unlink()
+                total -= size
+            except OSError:
+                pass
+    except OSError:
+        pass

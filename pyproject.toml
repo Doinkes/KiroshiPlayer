@@ -1,0 +1,42 @@
+[project]
+name = "kiroshi-player"
+version = "1.0.0"
+description = "Kiroshi Player — аудиофильский плеер для локальных файлов на Windows"
+readme = "README.md"
+requires-python = ">=3.12"
+authors = [{ name = "Johnny Silverhand" }]
+keywords = ["windows", "pyside6", "music", "flac", "audio-player"]
+classifiers = [
+    "Environment :: Win32 (MS Windows)",
+    "Programming Language :: Python :: 3",
+    "Topic :: Multimedia :: Sound/Audio",
+]
+dependencies = [
+    "yandex-music>=3.2,<4",
+    "PySide6-Essentials==6.12.0",
+    "PySide6-Addons==6.12.0",
+    "pycryptodome==4.5.0",
+    "mutagen==1.48.1",
+]
+
+[project.gui-scripts]
+kiroshi-player = "app.main:main"
+
+[project.urls]
+Homepage = "https://github.com/Doinkes/KiroshiPlayer"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["app", "app.ui"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+exclude = [".venv", "build", "dist"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]
+ignore = ["E501", "B008"]
