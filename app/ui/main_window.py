@@ -5577,6 +5577,19 @@ class MainPage(QWidget):
         elif self._play_context == "echo":
             self.radio_page.set_echo_playback(int(track.id), playing)
 
+    def _sync_local_orbit_disk_ui(
+        self, track, playing: bool  # noqa: ANN001
+    ) -> None:
+        """Обновляет выделение и индикатор локального трека в «Проводнике»."""
+        if self._mode != "disk" or track is None:
+            return
+        self._disk_track = track
+        self._disk_position = max(0, int(self._local_position))
+        self._disk_duration = max(0, int(self._local_duration))
+        self.disk_page.set_current(int(track.id))
+        self.disk_page.set_play_state(bool(playing))
+        self.disk_page.reveal_track(int(track.id), animated=False)
+
     def _show_local_orbit_on_disk(self) -> None:
         """Показывает закреплённый локальный трек в «Проводнике»."""
         track = self._local_track or self._current
@@ -9156,6 +9169,9 @@ class MainPage(QWidget):
             playing = bool(self.player.is_playing)
             self.radio_page.set_playing(playing)
             self.play_button.set_mode("pause" if playing else "play")
+        sync_disk = getattr(self, "_sync_local_orbit_disk_ui", None)
+        if sync_disk is not None:
+            sync_disk(track, bool(self.player.is_playing))
 
     def _local_next(
         self, automatic: bool = False, background: bool = False
