@@ -3554,6 +3554,16 @@ def _audio_context_visible_for(page: QWidget) -> bool:
     )
 
 
+def _local_track_file_exists(track) -> bool:  # noqa: ANN001
+    raw = getattr(track, "path", None)
+    if raw is None:
+        return False
+    try:
+        return Path(raw).is_file()
+    except (OSError, TypeError, ValueError):
+        return False
+
+
 def _is_background_playback_for(page: QWidget) -> bool:
     if getattr(page, "_background_load", False):
         return True
@@ -3726,6 +3736,9 @@ class MainPage(QWidget):
         self._local_orbit_tracks: list = []
         self._local_orbit_index = -1
         self._local_orbit_active = False
+        self._local_orbit_folder: Path | None = None
+        self._local_orbit_recursive = False
+        self._pending_local_orbit_restore = False
         self._local_track = None
         self._local_position = 0
         self._local_duration = 0
@@ -3909,6 +3922,9 @@ class MainPage(QWidget):
         )
         self.disk_page.libraryReady.connect(
             self._prepare_guest_orbit
+        )
+        self.disk_page.libraryReady.connect(
+            self._on_local_orbit_restore_ready
         )
         self.disk_page.viewReady.connect(self._on_disk_view_ready)
         self.loader.idle.connect(self._on_covers_idle)
@@ -4299,6 +4315,9 @@ class MainPage(QWidget):
         self._local_orbit_tracks = []
         self._local_orbit_index = -1
         self._local_orbit_active = False
+        self._local_orbit_folder = None
+        self._local_orbit_recursive = False
+        self._pending_local_orbit_restore = False
         self._local_track = None
         self._local_position = 0
         self._local_duration = 0
@@ -4410,6 +4429,13 @@ class MainPage(QWidget):
                 else:
                     self._wave_station = f"track:{seed_id}"
                     self.radio_page.set_seed_wave_title(title or None)
+        self._pending_local_orbit_restore = self._local_orbit_session_saved()
+        if self._pending_local_orbit_restore:
+            # Последним звучал локальный трек из «Орбиты - Проводник»:
+            # восстанавливаем его вместо онлайн-орбиты.
+            self._restore_track_id = 0
+            self._restore_position = 0
+            self._autoplay_after_load = False
         self.radio_page.set_profile(profile)
         self._apply_cached_avatar()
         self.radio_page.set_theme(self.settings.theme)
@@ -4428,15 +4454,44 @@ class MainPage(QWidget):
                 on_done=lambda url: self._on_account_avatar(url, generation),
                 on_error=lambda _error: None,
             )
-        self._load_wave(reset=True)
+        if (
+            not self._pending_local_orbit_restore
+            and not self._local_orbit_active
+        ):
+            self._load_wave(reset=True)
         if self.offline:
             self._load_offline_likes_async()
         else:
             self._load_likes_ids()
         self._scan_downloads()
 
+    def _local_orbit_session_saved(self) -> bool:
+        """Есть ли свежая сессия «Орбиты - Проводник» для восстановления."""
+        settings = self.settings
+        if not settings.remember_position:
+            return False
+        folder = settings.local_orbit_folder
+        track_path = settings.local_orbit_track_path
+        saved_at = settings.local_orbit_saved_at
+        if not folder or not track_path or saved_at <= 0:
+            return False
+        if time.time() - saved_at > 24 * 3600:
+            return False
+        newer = max(settings.wave_saved_at, settings.disk_saved_at)
+        if saved_at <= newer:
+            return False
+        try:
+            return Path(folder).is_dir()
+        except (OSError, ValueError):
+            return False
+
     def _apply_start_mode(self) -> None:
         """Стартовый раздел: последняя орбита или «Проводник»."""
+        if getattr(self, "_pending_local_orbit_restore", False):
+            # Библиотека «Проводника» нужна, чтобы собрать очередь папки.
+            self.disk_page.activate()
+            QTimer.singleShot(15000, self._local_orbit_restore_timeout)
+            return
         if self.radio_page._guest_mode:
             if self._mode != "disk":
                 self.switch_mode("disk")
@@ -4454,6 +4509,96 @@ class MainPage(QWidget):
         if not has_orbit and self._mode != "disk":
             self._autoplay_after_load = False
             self.switch_mode("disk")
+
+    def _on_local_orbit_restore_ready(self) -> None:
+        if self._pending_local_orbit_restore:
+            QTimer.singleShot(0, self._restore_local_orbit_session)
+
+    def _local_orbit_restore_timeout(self) -> None:
+        if not self._pending_local_orbit_restore:
+            return
+        if self.disk_page.tracks:
+            self._restore_local_orbit_session()
+            return
+        if getattr(self.disk_page, "_scanning", False):
+            # Большая библиотека ещё сканируется — дождёмся её.
+            QTimer.singleShot(15000, self._local_orbit_restore_timeout)
+            return
+        self._pending_local_orbit_restore = False
+        self._clear_saved_local_orbit()
+        self._load_wave(reset=True)
+
+    def _restore_local_orbit_session(self) -> None:
+        """Возвращает очередь папки и трек «Орбиты - Проводник»."""
+        if not self._pending_local_orbit_restore:
+            return
+        self._pending_local_orbit_restore = False
+        settings = self.settings
+        try:
+            folder = Path(settings.local_orbit_folder)
+        except (TypeError, ValueError):
+            folder = None
+        tracks = (
+            self.disk_page.orbit_tracks_for_folder(
+                folder, settings.local_orbit_recursive
+            )
+            if folder is not None
+            else []
+        )
+        if not tracks:
+            self._clear_saved_local_orbit()
+            self._load_wave(reset=True)
+            return
+        saved_path = settings.local_orbit_track_path.casefold()
+        target = next(
+            (
+                track
+                for track in tracks
+                if str(getattr(track, "path", "")).casefold() == saved_path
+            ),
+            None,
+        )
+        position = settings.local_orbit_position
+        if target is not None and not _local_track_file_exists(target):
+            # Файл удалили вне приложения: начинаем папку с живого трека.
+            target = None
+        if target is None:
+            target = next(
+                (
+                    track
+                    for track in tracks
+                    if _local_track_file_exists(track)
+                ),
+                None,
+            )
+            position = 0
+        if target is None:
+            self._clear_saved_local_orbit()
+            self._load_wave(reset=True)
+            return
+        duration = max(0, int(getattr(target, "duration_ms", 0) or 0))
+        if duration > 0:
+            position = min(position, max(0, duration - 1000))
+        self._local_orbit_folder = folder
+        self._local_orbit_recursive = settings.local_orbit_recursive
+        self._disk_repeat_mode = settings.local_orbit_repeat
+        play = bool(
+            settings.autoplay_on_start and settings.local_orbit_playing
+        )
+        self._start_local_orbit(
+            tracks,
+            start_track=target,
+            paused=not play,
+            start_at=position,
+        )
+
+    def _clear_saved_local_orbit(self) -> None:
+        settings = self.settings
+        settings.local_orbit_folder = ""
+        settings.local_orbit_track_path = ""
+        settings.local_orbit_position = 0
+        settings.local_orbit_playing = False
+        settings.local_orbit_saved_at = 0
 
     def _prepare_guest_orbit(self) -> None:
         """Без аккаунта Орбита доступна как случайный трек из «Проводника»."""
@@ -4750,6 +4895,8 @@ class MainPage(QWidget):
             and not continuous
             and self._guest_orbit_tracks
         ):
+            self._local_orbit_folder = None
+            self._local_orbit_recursive = False
             self._start_local_orbit(
                 self._guest_orbit_tracks,
                 start_track=self._guest_orbit_track,
@@ -8663,10 +8810,13 @@ class MainPage(QWidget):
         self._switching = False
 
     def _play_current_folder_in_orbit(self, recursive: bool) -> None:
+        folder = self.disk_page.current_folder()
         tracks = self.disk_page.folder_tracks_for_orbit(bool(recursive))
         if not tracks:
             self._toast("В этой папке нет треков")
             return
+        self._local_orbit_folder = folder
+        self._local_orbit_recursive = bool(recursive)
         self._start_local_orbit(tracks)
 
     def _toggle_local_orbit_bookmark(self) -> None:
@@ -8681,6 +8831,7 @@ class MainPage(QWidget):
         tracks,  # noqa: ANN001
         start_track=None,  # noqa: ANN001
         paused: bool = False,
+        start_at: int = 0,
     ) -> None:
         tracks = list(tracks)
         self._orbit_shuffle_active = False
@@ -8706,7 +8857,11 @@ class MainPage(QWidget):
         )
         if start_track is None:
             start_track = current if resume else tracks[0]
-        position = int(self.player.position) if resume else 0
+        position = (
+            int(self.player.position)
+            if resume
+            else max(0, int(start_at))
+        )
         self._local_orbit_tracks = tracks
         self._local_orbit_index = self._find_index(tracks, start_track)
         if self._local_orbit_index < 0:
@@ -8754,6 +8909,8 @@ class MainPage(QWidget):
             self._local_orbit_tracks, track
         )
         self._play_context = "local"
+        self._audio_context = "local"
+        self._audio_track = track
         self._player_context = "local"
         self._current = track
         self.radio_page.set_local_orbit(True)
@@ -8805,6 +8962,7 @@ class MainPage(QWidget):
             self._player_context = None
             self.radio_page.set_playing(False)
             self.play_button.set_mode("play")
+            self._flush_track_info()
         else:
             if not resume or not self.player.has_source:
                 self._switching = True
@@ -8930,11 +9088,14 @@ class MainPage(QWidget):
             self.player.stop()
             self._player_context = None
         self._local_orbit_active = False
+        self._local_orbit_folder = None
+        self._local_orbit_recursive = False
         self._local_track = None
         self._local_position = 0
         self._local_duration = 0
         self._local_orbit_tracks = []
         self._local_orbit_index = -1
+        self._clear_saved_local_orbit()
         if self._play_context == "local":
             self._play_context = None
         self.radio_page.set_local_orbit(False)
@@ -11851,6 +12012,35 @@ class MainPage(QWidget):
             self.settings.disk_track_path = str(path)
             self.settings.disk_position = position
             self.settings.disk_saved_at = time.time()
+            return
+        if context == "local":
+            if not self._local_orbit_active:
+                return
+            path = getattr(track, "path", None)
+            folder = self._local_orbit_folder or getattr(
+                track, "folder", None
+            )
+            if path is None or folder is None:
+                return
+            position = max(0, int(self._local_position))
+            if (
+                self._player_context == "local"
+                and self.player.has_source
+                and self._audio_track is not None
+                and int(self._audio_track.id) == int(track.id)
+            ):
+                position = max(0, int(self.player.position))
+            self.settings.local_orbit_folder = str(folder)
+            self.settings.local_orbit_recursive = bool(
+                self._local_orbit_recursive
+            )
+            self.settings.local_orbit_track_path = str(path)
+            self.settings.local_orbit_position = position
+            self.settings.local_orbit_repeat = self._disk_repeat_mode
+            self.settings.local_orbit_playing = bool(
+                self._player_context == "local" and self.player.is_playing
+            )
+            self.settings.local_orbit_saved_at = time.time()
             return
         if context != "wave":
             return

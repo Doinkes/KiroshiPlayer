@@ -3152,6 +3152,13 @@ class DiskPage(QWidget):
         index = self._folder_index if recursive else self._direct_index
         return list(index.get(folder, []))
 
+    def orbit_tracks_for_folder(
+        self, folder: Path, recursive: bool
+    ) -> list[DiskTrack]:
+        """Очередь локальной орбиты для сохранённой папки."""
+        index = self._folder_index if recursive else self._direct_index
+        return list(index.get(folder, []))
+
     def has_cached_library(self) -> bool:
         folder = self._settings.disk_music_dir
         if folder is None or not Path(folder).is_dir():

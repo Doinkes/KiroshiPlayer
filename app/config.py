@@ -110,6 +110,13 @@ class Settings:
         "disk_track_path": "",
         "disk_position": 0,
         "disk_saved_at": 0,
+        "local_orbit_folder": "",
+        "local_orbit_recursive": False,
+        "local_orbit_track_path": "",
+        "local_orbit_position": 0,
+        "local_orbit_repeat": "off",
+        "local_orbit_playing": False,
+        "local_orbit_saved_at": 0,
         "wave_seed_id": 0,
         "wave_seed_title": "",
         "wave_mode": "track",
@@ -405,6 +412,74 @@ class Settings:
         self.set("disk_saved_at", max(0.0, float(value)))
 
     @property
+    def local_orbit_folder(self) -> str:
+        value = self._data.get("local_orbit_folder")
+        return value.strip() if isinstance(value, str) else ""
+
+    @local_orbit_folder.setter
+    def local_orbit_folder(self, value: str) -> None:
+        self.set("local_orbit_folder", str(value or "").strip())
+
+    @property
+    def local_orbit_recursive(self) -> bool:
+        return bool(self._data.get("local_orbit_recursive", False))
+
+    @local_orbit_recursive.setter
+    def local_orbit_recursive(self, value: bool) -> None:
+        self.set("local_orbit_recursive", bool(value))
+
+    @property
+    def local_orbit_track_path(self) -> str:
+        value = self._data.get("local_orbit_track_path")
+        return value.strip() if isinstance(value, str) else ""
+
+    @local_orbit_track_path.setter
+    def local_orbit_track_path(self, value: str) -> None:
+        self.set("local_orbit_track_path", str(value or "").strip())
+
+    @property
+    def local_orbit_position(self) -> int:
+        try:
+            return max(0, int(self._data.get("local_orbit_position") or 0))
+        except (TypeError, ValueError):
+            return 0
+
+    @local_orbit_position.setter
+    def local_orbit_position(self, value: int) -> None:
+        self.set("local_orbit_position", max(0, int(value)))
+
+    @property
+    def local_orbit_repeat(self) -> str:
+        value = self._data.get("local_orbit_repeat")
+        if value in {"off", "track", "folder", "shuffle"}:
+            return str(value)
+        return "off"
+
+    @local_orbit_repeat.setter
+    def local_orbit_repeat(self, value: str) -> None:
+        mode = value if value in {"off", "track", "folder", "shuffle"} else "off"
+        self.set("local_orbit_repeat", mode)
+
+    @property
+    def local_orbit_playing(self) -> bool:
+        return bool(self._data.get("local_orbit_playing", False))
+
+    @local_orbit_playing.setter
+    def local_orbit_playing(self, value: bool) -> None:
+        self.set("local_orbit_playing", bool(value))
+
+    @property
+    def local_orbit_saved_at(self) -> float:
+        try:
+            return max(0.0, float(self._data.get("local_orbit_saved_at") or 0))
+        except (TypeError, ValueError):
+            return 0.0
+
+    @local_orbit_saved_at.setter
+    def local_orbit_saved_at(self, value: float) -> None:
+        self.set("local_orbit_saved_at", max(0.0, float(value)))
+
+    @property
     def wave_seed_id(self) -> int:
         try:
             return max(0, int(self._data.get("wave_seed_id") or 0))
@@ -686,6 +761,11 @@ class Settings:
         self._data["disk_track_path"] = ""
         self._data["disk_position"] = 0
         self._data["disk_saved_at"] = 0
+        self._data["local_orbit_folder"] = ""
+        self._data["local_orbit_track_path"] = ""
+        self._data["local_orbit_position"] = 0
+        self._data["local_orbit_playing"] = False
+        self._data["local_orbit_saved_at"] = 0
         self.save()
 
     @property
