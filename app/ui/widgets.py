@@ -397,10 +397,10 @@ class SeekSlider(QSlider):
                     marker_x = half + ratio_marker * length
                     painter.drawRect(
                         QRectF(
-                            marker_x - 0.75,
-                            center_y - 5.0,
-                            1.5,
-                            10.0,
+                            marker_x - 1.25,
+                            center_y - 6.0,
+                            2.5,
+                            12.0,
                         )
                     )
             painter.setBrush(knob)
