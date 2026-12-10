@@ -24,7 +24,6 @@ import PySide6
 import shiboken6
 from PySide6.QtCore import (  # noqa: I001 - импорт Qt идёт после настройки Chromium-флагов
     Qt,
-    QTimer,
     QtMsgType,
     qInstallMessageHandler,
 )
@@ -240,20 +239,16 @@ def main() -> int:
     loader = CoverLoader()
     service = MusicService()
     window = MainWindow(service, settings, loader)
-    # Офлайн-старт с сохранённым входом: не показываем промежуточные
-    # состояния (заглушку орбиты, «Проводник», загрузку), только итог.
-    defer_startup = bool(
-        "--login" not in sys.argv
-        and (not settings.token or settings.offline_mode)
-    )
-    if defer_startup:
-        window.defer_startup_show(minimized="--minimized" in sys.argv)
-    else:
+    # Обычный старт (онлайн, офлайн, гость, «свёрнуто») показывает окно
+    # только после готовности стартового экрана. Для --login сразу
+    # показываем заранее построенную страницу входа.
+    login_start = "--login" in sys.argv
+    if login_start:
+        window._startup_login_only = True
+        window._begin_login()
         window.show()
-    if "--minimized" in sys.argv and settings.token:
-        QTimer.singleShot(0, window.hide)
-    if "--login" in sys.argv:
-        QTimer.singleShot(600, window._begin_login)
+    else:
+        window.defer_startup_show(minimized="--minimized" in sys.argv)
 
     run_task(trim_track_cache)
     run_task(trim_cover_cache)

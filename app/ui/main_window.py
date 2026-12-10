@@ -3738,6 +3738,7 @@ class MainPage(QWidget):
         self._startup_disk_ready = False
         self._startup_covers_ready = False
         self._startup_offline_orbit_ready = False
+        self._startup_content_ready = False
         self._startup_ready_sent = False
         self._quiet_startup = False
         self._feed_wanted = False
@@ -4319,6 +4320,7 @@ class MainPage(QWidget):
         self._startup_disk_ready = False
         self._startup_covers_ready = False
         self._startup_offline_orbit_ready = False
+        self._startup_content_ready = False
         self._startup_ready_sent = False
         self._quiet_startup = False
         self._feed_wanted = False
@@ -4613,6 +4615,7 @@ class MainPage(QWidget):
             paused=not play,
             start_at=position,
         )
+        self._mark_startup_content_ready()
 
     def _clear_saved_local_orbit(self) -> None:
         settings = self.settings
@@ -4847,6 +4850,12 @@ class MainPage(QWidget):
             self._update_header()
             return
         if mode == "likes":
+            if (
+                self._orbit_shuffle_active
+                and self._audio_context == "wave"
+                and self._audio_track is not None
+            ):
+                self._likes_track = self._audio_track
             # Орбита не должна звучать в «Звёздах»: останавливаем её сразу,
             # сохраняя позицию для возврата.
             wave_active = (
@@ -5222,6 +5231,10 @@ class MainPage(QWidget):
             self.disk_page.set_play_state(
                 self._player_context == "disk" and self.player.is_playing
             )
+            if self._local_orbit_active and self._play_context == "local":
+                self.disk_page.reveal_track(
+                    int(self._disk_track.id), animated=False
+                )
         else:
             self.disk_page.set_current(None)
             self.disk_page.set_play_state(False)
@@ -5591,6 +5604,7 @@ class MainPage(QWidget):
         self.radio_page.set_playing(playing)
         self.disk_page.set_current(int(track.id))
         self.disk_page.set_play_state(playing)
+        self.disk_page.reveal_track(int(track.id), animated=False)
         self._apply_position_ui(self._disk_duration, self._disk_position)
         self.radio_page.ensure_player_visible()
         if playing:
@@ -5633,6 +5647,14 @@ class MainPage(QWidget):
                 self._mark_visible_playing()
             return
         if mode == "likes":
+            if (
+                self._orbit_shuffle_active
+                and self._audio_context == "wave"
+                and self._audio_track is not None
+            ):
+                # Перемешанная из «Звёзд» орбита: показываем в «Звёздах»
+                # реально играющий трек, а не прошлый выбранный.
+                self._likes_track = self._audio_track
             track = self._likes_track
             if track is None:
                 self._play_context = "likes"
@@ -5643,6 +5665,7 @@ class MainPage(QWidget):
             self.radio_page.ensure_player_visible()
             if track_owned(track):
                 self._mark_visible_playing()
+            QTimer.singleShot(0, self._center_likes_track)
             return
         if mode == "search":
             track = self._echo_track
@@ -7164,6 +7187,23 @@ class MainPage(QWidget):
 
     def _mark_offline_orbit_ready(self) -> None:
         self._startup_offline_orbit_ready = True
+        self._mark_startup_content_ready()
+
+    def _mark_startup_content_ready(self) -> None:
+        """Стартовый контент построен: можно показывать окно."""
+        if self._startup_content_ready:
+            return
+        self._startup_content_ready = True
+        self._startup_covers_ready = not self.loader.has_pending()
+        if not self._startup_covers_ready:
+            # Обложки могут грузиться из сети — не держим окно скрытым.
+            QTimer.singleShot(1200, self._on_startup_covers_timeout)
+        self._maybe_startup_ready()
+
+    def _on_startup_covers_timeout(self) -> None:
+        if self._startup_ready_sent:
+            return
+        self._startup_covers_ready = True
         self._maybe_startup_ready()
 
     def _on_disk_view_ready(self) -> None:
@@ -7176,25 +7216,28 @@ class MainPage(QWidget):
             "startup: проводник готов, обложки ожидаются=%s",
             not self._startup_covers_ready,
         )
+        if not self._startup_covers_ready:
+            QTimer.singleShot(1200, self._on_startup_covers_timeout)
         self._maybe_startup_ready()
 
     def _on_covers_idle(self) -> None:
-        if self._startup_ready_sent or not self._startup_disk_ready:
+        if self._startup_ready_sent:
+            return
+        if not (self._startup_content_ready or self._startup_disk_ready):
             return
         self._startup_covers_ready = True
         self._maybe_startup_ready()
 
     def _startup_screen_ready(self) -> bool:
-        if self.radio_page._guest_mode:
-            return (
-                self._startup_disk_ready
-                and self._startup_downloads_ready
-                and self._startup_covers_ready
-            )
-        return (
-            self._startup_offline_orbit_ready
-            and self._startup_downloads_ready
+        base = (
+            self._startup_downloads_ready
+            and self._startup_covers_ready
         )
+        if self.radio_page._guest_mode:
+            return self._startup_disk_ready and base
+        if self._startup_disk_ready and self._mode == "disk":
+            return base
+        return self._startup_content_ready and base
 
     def _maybe_startup_ready(self) -> None:
         """Ждёт готовности стартового экрана и даёт обложкам дорисоваться."""
@@ -7635,6 +7678,8 @@ class MainPage(QWidget):
                 target = added[0]
             if target is not None:
                 self._play_track(target, context="wave")
+        if not restored:
+            self._mark_startup_content_ready()
 
     def _apply_restored_track(
         self, track: Track, position: int, generation: int | None = None
@@ -7663,6 +7708,7 @@ class MainPage(QWidget):
                     track, context="wave", force=True, start_at=position
                 ),
             )
+        self._mark_startup_content_ready()
 
     def _fallback_first_track(self) -> None:
         if self._current is not None or not self._wave_tracks:
@@ -7671,6 +7717,7 @@ class MainPage(QWidget):
         self._wave_track = first
         self.radio_page.set_track(first, self._is_liked(int(first.id)))
         self.radio_page.set_position(0)
+        self._mark_startup_content_ready()
 
     def _refresh_wave(self, keep_seed: bool = False) -> None:
         if self._local_orbit_active:
@@ -7733,6 +7780,7 @@ class MainPage(QWidget):
         if not self._wave_tracks:
             self.radio_page.show_message("Не удалось включить орбиту", message)
         self._toast_error(message)
+        self._mark_startup_content_ready()
 
     @staticmethod
     def _queue_with_current(
@@ -11147,7 +11195,7 @@ class MainPage(QWidget):
             self.service.downloaded_track_ids,
             self.settings.download_target,
             on_done=lambda ids: self._on_downloads_scanned(ids, generation),
-            on_error=lambda _error: None,
+            on_error=lambda _error: self._on_downloads_error(generation),
         )
         run_task(
             self.service.album_download_records,
@@ -11173,6 +11221,13 @@ class MainPage(QWidget):
         self._apply_star_bookmarks_to_disk()
         self._startup_downloads_ready = True
         self._maybe_startup_likes_download()
+        self._maybe_startup_ready()
+
+    def _on_downloads_error(self, generation: int) -> None:
+        if generation != self._downloads_scan_generation:
+            return
+        # Ошибка сканирования не должна задерживать стартовое окно.
+        self._startup_downloads_ready = True
         self._maybe_startup_ready()
 
     def _on_album_downloads_scanned(self, records, generation: int) -> None:
@@ -12647,6 +12702,7 @@ class MainWindow(QMainWindow):
         self._allow_close = False
         self._deferred_show = False
         self._start_minimized = False
+        self._startup_login_only = False
         self._startup_revealed = False
         self._tray_hook_rect: tuple[int, int, int, int] | None = None
 
@@ -12853,8 +12909,12 @@ class MainWindow(QMainWindow):
         logger.info("startup: показываем готовое окно")
         self.show()
         self.raise_()
+        # Первый кадр рисуем сразу целиком, без «дорисовывания» на глазах.
+        self.repaint()
 
     def _bootstrap(self) -> None:
+        if self._startup_login_only:
+            return
         token = self.settings.token
         if not token:
             self._start_guest()
