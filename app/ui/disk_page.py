@@ -1568,6 +1568,7 @@ class DiskPage(QWidget):
     bookmarksCleared = Signal()
     tracksViewChanged = Signal(bool)
     libraryReady = Signal()
+    viewReady = Signal()
     scanStarted = Signal()
     scanProgress = Signal(int, int, int, str)
     scanFinished = Signal(int, object)
@@ -2394,6 +2395,7 @@ class DiskPage(QWidget):
             and self._nav_stack[-1][0] != "search"
         )
         self._place_top_buttons()
+        self.viewReady.emit()
 
     def _place_top_buttons(self) -> None:
         center = TILE_LEFT + 10
@@ -2469,6 +2471,7 @@ class DiskPage(QWidget):
         self.refresh_button.setVisible(True)
         self._place_top_buttons()
         QTimer.singleShot(0, self.list_widget.refresh_visible)
+        self.viewReady.emit()
 
     def _show_track_tiles(
         self,
@@ -2503,6 +2506,7 @@ class DiskPage(QWidget):
         page.update()
         page.grid.scroll.viewport().update()
         self.content_stack.update()
+        self.viewReady.emit()
 
     def _set_list_tracks(self, tracks: list[DiskTrack]) -> None:
         ids = [int(track.id) for track in tracks]

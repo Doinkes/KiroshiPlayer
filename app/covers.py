@@ -40,6 +40,7 @@ class CoverLoader(QObject):
     """Общий загрузчик обложек с кэшем в памяти и на диске."""
 
     ready = Signal(str, QPixmap)
+    idle = Signal()
 
     MEMORY_LIMIT_ITEMS = 512
     MEMORY_LIMIT_BYTES = 64 * 1024 * 1024
@@ -353,6 +354,11 @@ class CoverLoader(QObject):
         self._refs.pop(key, None)
         self._pending.discard(key)
         self._tokens.pop(key, None)
+        if not self._pending:
+            self.idle.emit()
+
+    def has_pending(self) -> bool:
+        return bool(self._pending)
 
     def _start_load(
         self, key: str, url: str, size: str, token: int

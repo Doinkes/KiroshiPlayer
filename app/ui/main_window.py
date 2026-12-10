@@ -3512,6 +3512,73 @@ class AlbumsPage(QWidget):
                 )
 
 
+def _continuous_playback_for(page: QWidget) -> bool:
+    """Играет ли трек, который не должен сбрасываться при смене вкладки."""
+    settings = getattr(page, "settings", None)
+    individual = bool(getattr(settings, "per_tab_playback", False))
+    player = getattr(page, "player", None)
+    current = getattr(page, "_current", None) or getattr(
+        page, "_audio_track", None
+    )
+    return bool(
+        not individual
+        and current is not None
+        and (
+            (
+                getattr(page, "_player_context", None) is not None
+                and bool(getattr(player, "has_source", False))
+            )
+            or getattr(page, "_loading_track_id", None) is not None
+        )
+    )
+
+
+def _sync_global_playback_for(page: QWidget) -> None:
+    radio_page = getattr(page, "radio_page", None)
+    setter = getattr(radio_page, "set_global_playback_active", None)
+    if setter is not None:
+        setter(_continuous_playback_for(page))
+
+
+def _is_background_playback_for(page: QWidget) -> bool:
+    if getattr(page, "_background_load", False):
+        return True
+    audio_track = getattr(page, "_audio_track", None)
+    player_context = getattr(page, "_player_context", None)
+    if player_context is None or audio_track is None:
+        return False
+    if getattr(page, "_play_context", None) != player_context:
+        return True
+    current = getattr(page, "_current", None)
+    if current is None:
+        return True
+    return int(current.id) != int(audio_track.id)
+
+
+def _set_global_player_visible(page: QWidget, visible: bool) -> None:
+    radio_page = getattr(page, "radio_page", None)
+    setter = getattr(radio_page, "set_global_playback_active", None)
+    if setter is not None:
+        setter(bool(visible))
+
+
+def _visible_owns_audio_for(page: QWidget) -> bool:
+    audio_track = getattr(page, "_audio_track", None)
+    if audio_track is None:
+        audio_track = getattr(page, "_current", None)
+    player = getattr(page, "player", None)
+    current = getattr(page, "_current", None)
+    return bool(
+        getattr(player, "has_source", False)
+        and getattr(page, "_player_context", None) is not None
+        and current is not None
+        and audio_track is not None
+        and getattr(page, "_play_context", None)
+        == getattr(page, "_player_context", None)
+        and int(current.id) == int(audio_track.id)
+    )
+
+
 class MainPage(QWidget):
     logoutRequested = Signal()
     loginRequested = Signal()
@@ -3600,6 +3667,9 @@ class MainPage(QWidget):
         self._last_progress = -1
         self._last_progress_at = 0.0
         self._switching = False
+        self._audio_context: str | None = None
+        self._audio_track: Track | None = None
+        self._background_load = False
         self._state_timer = QTimer(self)
         self._state_timer.setInterval(8000)
         self._state_timer.timeout.connect(self.save_playback_state)
@@ -3622,7 +3692,10 @@ class MainPage(QWidget):
         self._startup_likes_pending = False
         self._startup_likes_ids_ready = False
         self._startup_downloads_ready = False
+        self._startup_disk_ready = False
+        self._startup_covers_ready = False
         self._startup_offline_orbit_ready = False
+        self._startup_ready_sent = False
         self._quiet_startup = False
         self._feed_wanted = False
         self._autoplay_after_load = False
@@ -3696,6 +3769,11 @@ class MainPage(QWidget):
         self._cache_trim_timer = QTimer(self)
         self._cache_trim_timer.setInterval(15 * 60 * 1000)
         self._cache_trim_timer.timeout.connect(self._trim_caches)
+        self._startup_reveal_timer = QTimer(self)
+        self._startup_reveal_timer.setSingleShot(True)
+        self._startup_reveal_timer.timeout.connect(
+            self._emit_startup_ready
+        )
 
         self._build()
         self._connect()
@@ -3815,6 +3893,8 @@ class MainPage(QWidget):
         self.disk_page.libraryReady.connect(
             self._prepare_guest_orbit
         )
+        self.disk_page.viewReady.connect(self._on_disk_view_ready)
+        self.loader.idle.connect(self._on_covers_idle)
         self.pages.addWidget(self.radio_page)
         self.radio_page.attach_likes(self.likes_page)
         self.radio_page.attach_album(self.album_page)
@@ -3950,7 +4030,7 @@ class MainPage(QWidget):
         self.radio_page.prevRequested.connect(self._radio_prev)
         self.radio_page.likeRequested.connect(self._radio_like)
         self.radio_page.dislikeRequested.connect(self._radio_dislike)
-        self.radio_page.seekRequested.connect(self.player.seek)
+        self.radio_page.seekRequested.connect(self._seek_requested)
         self.radio_page.logoutRequested.connect(self.logoutRequested.emit)
         self.radio_page.downloadsRequested.connect(self._open_downloads)
         self.radio_page.settingsRequested.connect(self._open_settings)
@@ -4073,9 +4153,21 @@ class MainPage(QWidget):
         self.player.finished.connect(self._on_track_finished)
         self.player.failed.connect(self._on_player_failed)
 
-        QShortcut(QKeySequence(Qt.Key.Key_Space), self, activated=self._toggle_play)
-        QShortcut(QKeySequence("Ctrl+Right"), self, activated=lambda: self._next_track(False))
-        QShortcut(QKeySequence("Ctrl+Left"), self, activated=self._prev_track)
+        QShortcut(
+            QKeySequence(Qt.Key.Key_Space),
+            self,
+            activated=self.media_play_pause,
+        )
+        QShortcut(
+            QKeySequence("Ctrl+Right"),
+            self,
+            activated=self.media_next,
+        )
+        QShortcut(
+            QKeySequence("Ctrl+Left"),
+            self,
+            activated=self.media_prev,
+        )
 
     # -------------------------------------------------------------- lifecycle
 
@@ -4125,6 +4217,9 @@ class MainPage(QWidget):
         self.player.clear()
         self._player_context = None
         self._current = None
+        self._audio_context = None
+        self._audio_track = None
+        self._background_load = False
         self._play_token += 1
         self._wave_loaded = False
         self._wave_loading = False
@@ -4167,11 +4262,15 @@ class MainPage(QWidget):
         self._startup_likes_pending = False
         self._startup_likes_ids_ready = False
         self._startup_downloads_ready = False
+        self._startup_disk_ready = False
+        self._startup_covers_ready = False
         self._startup_offline_orbit_ready = False
+        self._startup_ready_sent = False
         self._quiet_startup = False
         self._feed_wanted = False
         self._autoplay_after_load = False
         self._select_likes_on_ready = False
+        self._startup_reveal_timer.stop()
         self._offline_pool = []
         self._offline_queue = []
         self._offline_index = -1
@@ -4405,20 +4504,40 @@ class MainPage(QWidget):
             self.page_subtitle.setText("Здесь появятся треки, которым вы поставите ♥")
         self.header_action.setText("↻  Обновить")
 
+    def _continuous_playback(self) -> bool:
+        """Трек не должен сбрасываться при переключении вкладок."""
+        return _continuous_playback_for(self)
+
+    def _sync_global_playback(self) -> None:
+        _sync_global_playback_for(self)
+
+    def _is_background_playback(self) -> bool:
+        """Звучит трек одной вкладки, а показана другая."""
+        return _is_background_playback_for(self)
+
+    def _visible_owns_audio(self) -> bool:
+        return _visible_owns_audio_for(self)
+
     def switch_mode(self, mode: str, preserve: bool = False) -> None:
         if mode not in {"wave", "likes", "search", "disk"}:
             return
         self._hide_notifications()
         if mode != self._mode:
             self.radio_page.close_timer_panel()
-        if self._local_orbit_active and mode not in {"wave", "disk"}:
+        continuous = self._continuous_playback()
+        _set_global_player_visible(self, False)
+        if (
+            self._local_orbit_active
+            and mode not in {"wave", "disk"}
+            and not continuous
+        ):
             # Уходим в другую вкладку, но закреплённый «Проводник»
             # остаётся в орбите: сессия и крестик не пропадают.
             self._park_local_orbit()
         self.radio_page.set_disk_mode(mode == "disk")
         previous = self._mode
         self._mode = mode
-        if mode != previous:
+        if mode != previous and not continuous:
             # Плеер каждой вкладки показываем только после выбора её трека,
             # а не оставляем визуально трек и лайк предыдущего раздела.
             self.radio_page.clear()
@@ -4434,32 +4553,40 @@ class MainPage(QWidget):
         self.radio_page.set_active_tab(mode)
         if previous == "disk" and mode != "disk":
             self._save_disk_state()
-            if not preserve:
+            if not preserve and not continuous:
                 self._stop_disk_playback()
         if previous == "likes" and mode != "likes":
             self._save_likes_state()
-            self._stop_likes_playback()
+            if not continuous:
+                self._stop_likes_playback()
         if mode == "search":
             if previous != "search":
-                self._restore_echo_ui()
-                self._prime_first_echo_track()
+                if continuous:
+                    self._restore_tab_ui_paused("search")
+                else:
+                    self._restore_echo_ui()
+                    self._prime_first_echo_track()
             self._load_echo_catalog()
         elif previous == "search":
             self._save_echo_state()
-            self._stop_echo_playback()
+            if not continuous:
+                self._stop_echo_playback()
         if previous in {"album", "albums"}:
             # Уход с альбома на другую вкладку оставляет трек на паузе,
             # а не продолжает играть поверх «Звёзд», «Поиска» или диска.
-            self._pause_album_for_mode(mode)
+            if not continuous:
+                self._pause_album_for_mode(mode)
             self.radio_page.show_album(False)
             self.radio_page.show_albums(False)
             self.radio_page.show_likes(mode == "likes")
+            if continuous:
+                self._restore_tab_ui_paused(mode)
             if self._play_context != "album":
                 self._album_tracks = []
             self._album_from_albums = False
             if mode == "wave":
                 self.radio_page.set_ambient_enabled(True)
-                if self._play_context == "album":
+                if self._play_context == "album" and not continuous:
                     # Уходим из альбома: останавливаем его трек и показываем
                     # орбиту на том месте, где она была до альбома.
                     if self._loading_track_id is not None:
@@ -4474,6 +4601,7 @@ class MainPage(QWidget):
         if mode == "disk":
             if (
                 previous != "disk"
+                and not continuous
                 and (
                     self._loading_track_id is not None
                     or self.radio_page.is_loading
@@ -4482,22 +4610,29 @@ class MainPage(QWidget):
                 self.service.cancel_load()
                 self._cancel_load()
             self.disk_page.activate()
-            if self._disk_track is None:
-                self._restore_saved_disk_track()
-            if self._local_orbit_active:
-                self._park_local_orbit()
-                if self._disk_track is None and self._local_track is not None:
-                    # Орбиту запускали без отдельного трека в «Проводнике»:
-                    # показываем в плеере трек, с которого она началась.
-                    self._disk_track = self._local_track
-                    self._disk_position = self._local_position
-                    self._disk_duration = self._local_duration
-                if self._disk_track is not None:
+            if continuous:
+                self._restore_tab_ui_paused("disk")
+            else:
+                if self._disk_track is None:
+                    self._restore_saved_disk_track()
+                if self._local_orbit_active:
+                    self._park_local_orbit()
+                    if (
+                        self._disk_track is None
+                        and self._local_track is not None
+                    ):
+                        # Орбиту запускали без отдельного трека
+                        # в «Проводнике»: показываем в плеере трек,
+                        # с которого она началась.
+                        self._disk_track = self._local_track
+                        self._disk_position = self._local_position
+                        self._disk_duration = self._local_duration
+                    if self._disk_track is not None:
+                        self._restore_disk_ui()
+                elif previous != "disk" and self._disk_track is not None:
+                    if self.player.is_playing:
+                        self.player.pause()
                     self._restore_disk_ui()
-            elif previous != "disk" and self._disk_track is not None:
-                if self.player.is_playing:
-                    self.player.pause()
-                self._restore_disk_ui()
             self._update_header()
             return
         if mode == "likes":
@@ -4507,42 +4642,47 @@ class MainPage(QWidget):
                 self._play_context == "wave"
                 or self._player_context == "wave"
             )
-            if wave_active:
-                if (
-                    self._player_context == "wave"
-                    and self.player.has_source
-                ):
-                    self._wave_position = max(
-                        0, int(self.player.position)
-                    )
-                    duration = int(self.player.duration or 0)
-                    if duration > 0:
-                        self._wave_duration = duration
-                if self.player.is_playing:
-                    self.player.pause()
-                if self._loading_track_id is not None:
-                    self._cancel_load()
-            if self._likes_track is not None:
-                self._restore_likes_ui()
-                QTimer.singleShot(0, self._center_likes_track)
-            elif wave_active:
-                # Сразу показываем трек «Звёзд» на паузе и его позицию,
-                # не дожидаясь нажатия Play.
-                if self._likes_started:
-                    tracks = self.likes_page.playback_tracks
-                    if tracks:
-                        self._select_likes_track_paused(tracks[0])
-                else:
-                    self._select_likes_on_ready = True
+            if continuous:
+                self._restore_tab_ui_paused("likes")
+            if not continuous:
+                if wave_active:
+                    if (
+                        self._player_context == "wave"
+                        and self.player.has_source
+                    ):
+                        self._wave_position = max(
+                            0, int(self.player.position)
+                        )
+                        duration = int(self.player.duration or 0)
+                        if duration > 0:
+                            self._wave_duration = duration
+                    if self.player.is_playing:
+                        self.player.pause()
+                    if self._loading_track_id is not None:
+                        self._cancel_load()
+                if self._likes_track is not None:
+                    self._restore_likes_ui()
+                    QTimer.singleShot(0, self._center_likes_track)
+                elif wave_active:
+                    # Сразу показываем трек «Звёзд» на паузе и его позицию,
+                    # не дожидаясь нажатия Play.
+                    if self._likes_started:
+                        tracks = self.likes_page.playback_tracks
+                        if tracks:
+                            self._select_likes_track_paused(tracks[0])
+                    else:
+                        self._select_likes_on_ready = True
             if not self._likes_started:
                 self._load_likes(reset=True)
-            self._select_likes_if_idle()
+            if not continuous:
+                self._select_likes_if_idle()
             self._scan_downloads()
             return
         if (
             previous not in {"likes", "search"}
             and self._player_context not in (None, "wave", "local")
             and not (preserve and self._player_context == "disk")
+            and not continuous
         ):
             self.player.clear()
             self._player_context = None
@@ -4551,14 +4691,19 @@ class MainPage(QWidget):
             and mode != "search"
             and not (preserve and self._player_context == "disk")
             and not self._local_orbit_active
+            and not continuous
         ):
             self._restore_wave_ui()
-        if mode == "wave" and self._local_orbit_active:
+        elif mode == "wave" and continuous:
+            self.radio_page.set_ambient_enabled(True)
+            self._restore_tab_ui_paused("wave")
+        if mode == "wave" and self._local_orbit_active and not continuous:
             self._restore_local_orbit_ui()
         if (
             mode == "wave"
             and self.radio_page._guest_mode
             and not self._local_orbit_active
+            and not continuous
             and self._guest_orbit_tracks
         ):
             self._start_local_orbit(
@@ -4646,6 +4791,8 @@ class MainPage(QWidget):
         self._restore_echo_ui()
 
     def _prime_first_echo_track(self) -> None:
+        if _continuous_playback_for(self):
+            return
         view = self.radio_page._echo_view
         if view == "playlist":
             page = self.radio_page.echo_playlist_tracks
@@ -5077,11 +5224,15 @@ class MainPage(QWidget):
             self.player.clear()
         self.radio_page.set_echo_playback(None, False)
 
-    def _restore_echo_ui(self) -> None:
+    def _restore_echo_ui(self, keep_audio: bool = False) -> None:
         track = self._echo_track
         if track is None:
             return
-        if self.player.has_source and self.player.is_playing:
+        if (
+            not keep_audio
+            and self.player.has_source
+            and self.player.is_playing
+        ):
             if self._player_context == "echo":
                 self._echo_position = max(0, int(self.player.position))
             self.player.pause()
@@ -5113,6 +5264,95 @@ class MainPage(QWidget):
                 int(track.id), animated=False
             ),
         )
+
+    def _mark_visible_playing(self) -> None:
+        track = self._current
+        if track is None:
+            return
+        playing = self.player.is_playing
+        self.radio_page.set_playing(playing)
+        if self.player.has_source:
+            duration = max(0, int(self.player.duration))
+            if duration > 0:
+                self.radio_page.set_duration(duration)
+            self.radio_page.set_position(int(self.player.position))
+        if self._play_context == "disk":
+            self.disk_page.set_play_state(playing)
+        elif self._play_context == "likes":
+            self.likes_page.list.set_playing(int(track.id))
+            self.likes_page.list.set_play_state(playing)
+            self._sync_likes_playback_active()
+        elif self._play_context == "echo":
+            self.radio_page.set_echo_playback(int(track.id), playing)
+
+    def _restore_tab_ui_paused(self, mode: str) -> None:
+        """Показывает трек вкладки, не трогая фоновое воспроизведение."""
+        audio_track = getattr(self, "_audio_track", None)
+        owns = bool(
+            audio_track is not None
+            and self._audio_context == mode
+            and self._player_context == mode
+        )
+
+        def track_owned(track) -> bool:  # noqa: ANN001
+            return bool(
+                owns
+                and track is not None
+                and audio_track is not None
+                and int(track.id) == int(audio_track.id)
+            )
+
+        if mode == "disk":
+            if self._disk_track is None:
+                self._restore_saved_disk_track()
+            track = self._disk_track
+            if track is None:
+                self._play_context = "disk"
+                self._current = None
+                self.radio_page.clear()
+                return
+            self._restore_disk_ui()
+            self.radio_page.ensure_player_visible()
+            if track_owned(track):
+                self._mark_visible_playing()
+            return
+        if mode == "likes":
+            track = self._likes_track
+            if track is None:
+                self._play_context = "likes"
+                self._current = None
+                self.radio_page.clear()
+                return
+            self._restore_likes_ui()
+            self.radio_page.ensure_player_visible()
+            if track_owned(track):
+                self._mark_visible_playing()
+            return
+        if mode == "search":
+            track = self._echo_track
+            if track is None:
+                self._play_context = "echo"
+                self._current = None
+                self.radio_page.clear()
+                return
+            self._restore_echo_ui(keep_audio=True)
+            self.radio_page.ensure_player_visible()
+            if track_owned(track):
+                self._mark_visible_playing()
+            return
+        track = self._wave_track
+        if track is None and self._wave_tracks:
+            track = self._wave_tracks[0]
+            self._wave_track = track
+        if track is None:
+            self._play_context = "wave"
+            self._current = None
+            self.radio_page.clear()
+            return
+        self._restore_wave_ui()
+        self.radio_page.ensure_player_visible()
+        if track_owned(track):
+            self._mark_visible_playing()
 
     def _apply_position_ui(self, duration: int, position: int) -> None:
         self.seek.setRange(0, max(0, int(duration)))
@@ -6395,11 +6635,15 @@ class MainPage(QWidget):
             self._scan_downloads()
         if self._autoplay_after_load:
             self._autoplay_after_load = False
-            if tracks:
+            if tracks and not _continuous_playback_for(self):
                 self._play_track(tracks[0], context="likes")
         if self._select_likes_on_ready:
             self._select_likes_on_ready = False
-            if self._mode == "likes" and tracks:
+            if (
+                self._mode == "likes"
+                and tracks
+                and not _continuous_playback_for(self)
+            ):
                 self._select_likes_track_paused(tracks[0])
 
     def _select_likes_if_idle(self) -> None:
@@ -6602,13 +6846,48 @@ class MainPage(QWidget):
         self._startup_offline_orbit_ready = True
         self._maybe_startup_ready()
 
-    def _maybe_startup_ready(self) -> None:
-        """Сообщает окну, что стартовый офлайн-экран полностью готов."""
-        if (
+    def _on_disk_view_ready(self) -> None:
+        """Проводник отрисовал стартовую страницу."""
+        if self._startup_ready_sent:
+            return
+        self._startup_disk_ready = True
+        self._startup_covers_ready = not self.loader.has_pending()
+        logger.info(
+            "startup: проводник готов, обложки ожидаются=%s",
+            not self._startup_covers_ready,
+        )
+        self._maybe_startup_ready()
+
+    def _on_covers_idle(self) -> None:
+        if self._startup_ready_sent or not self._startup_disk_ready:
+            return
+        self._startup_covers_ready = True
+        self._maybe_startup_ready()
+
+    def _startup_screen_ready(self) -> bool:
+        if self.radio_page._guest_mode:
+            return (
+                self._startup_disk_ready
+                and self._startup_downloads_ready
+                and self._startup_covers_ready
+            )
+        return (
             self._startup_offline_orbit_ready
             and self._startup_downloads_ready
-        ):
-            self.startupReady.emit()
+        )
+
+    def _maybe_startup_ready(self) -> None:
+        """Ждёт готовности стартового экрана и даёт обложкам дорисоваться."""
+        if not self._startup_screen_ready():
+            return
+        self._startup_reveal_timer.start(320)
+
+    def _emit_startup_ready(self) -> None:
+        if self._startup_ready_sent or not self._startup_screen_ready():
+            return
+        self._startup_ready_sent = True
+        logger.info("startup: стартовый экран готов")
+        self.startupReady.emit()
 
     def _on_offline_orbit_error(self, generation: int) -> None:
         if generation != self._account_generation or not self.offline:
@@ -7945,6 +8224,8 @@ class MainPage(QWidget):
     def _radio_display_track(self) -> Track | None:
         if self._current is not None:
             return self._current
+        if _is_background_playback_for(self):
+            return None
         if self._wave_track is not None:
             return self._wave_track
         return self._wave_tracks[0] if self._wave_tracks else None
@@ -7979,6 +8260,9 @@ class MainPage(QWidget):
         )
 
     def _on_track_finished(self) -> None:
+        if _is_background_playback_for(self):
+            self._background_next(automatic=True)
+            return
         if self._current is None:
             return
         if self._timer_track_finished():
@@ -8143,11 +8427,17 @@ class MainPage(QWidget):
         elif action == "shutdown":
             QTimer.singleShot(300, _shutdown_computer)
 
-    def _playback_source_for(self, track: Track, download: bool = False):
+    def _playback_source_for(
+        self,
+        track: Track,
+        download: bool = False,
+        context: str | None = None,
+    ):
         """Выбирает источник: скачанный файл для «Звёзд» и офлайн-орбиты."""
         if download:
             return self.service.load_track
-        if self._play_context == "likes" and int(track.id) in self._downloaded_ids:
+        context = context if context is not None else self._play_context
+        if context == "likes" and int(track.id) in self._downloaded_ids:
             return self.service.downloaded_playback_source
         if self._orbit_shuffle_active:
             # Перемешанная орбита: скачанные треки играем с диска,
@@ -8158,9 +8448,35 @@ class MainPage(QWidget):
         return self.service.playback_source
 
     def _play_disk_track(
-        self, track, start_at: int = 0, force: bool = False
+        self,
+        track,
+        start_at: int = 0,
+        force: bool = False,
+        background: bool = False,
     ) -> None:
         if track is None:
+            return
+        if background:
+            self._disk_track = track
+            self._disk_position = max(0, int(start_at))
+            self._disk_duration = max(
+                0, int(getattr(track, "duration_ms", 0) or 0)
+            )
+            if self._loading_track_id is not None:
+                self.service.cancel_load()
+                self._cancel_load()
+            self._audio_context = "disk"
+            self._audio_track = track
+            self._player_context = "disk"
+            self._loading_track_id = None
+            self._background_load = False
+            stream_url = str(getattr(track, "stream_url", "") or "")
+            self._switching = True
+            if stream_url:
+                self.player.play_url(stream_url, start_at)
+            else:
+                self.player.play_file(Path(track.path), start_at)
+            self._switching = False
             return
         if self._local_orbit_active and self._play_context == "local":
             # Не разрушаем локальную орбиту: запоминаем её трек и позицию,
@@ -8195,6 +8511,9 @@ class MainPage(QWidget):
             self._cancel_load()
         self._play_context = "disk"
         self._player_context = "disk"
+        self._audio_context = "disk"
+        self._audio_track = track
+        self._background_load = False
         self._current = track
         self._loading_track_id = None
         self.player_title.setText(track_title(track))
@@ -8383,20 +8702,32 @@ class MainPage(QWidget):
             self.radio_page.set_playing(playing)
             self.play_button.set_mode("pause" if playing else "play")
 
-    def _local_next(self, automatic: bool = False) -> None:
+    def _local_next(
+        self, automatic: bool = False, background: bool = False
+    ) -> None:
         tracks = self._local_orbit_tracks
         if not tracks:
             return
-        current = self._current or self._local_track
+        current = (
+            self._audio_track
+            if background
+            else (self._current or self._local_track)
+        )
         if current is None:
-            self._play_local_orbit_track(tracks[0], force=True)
+            if background:
+                self._play_local_orbit_background(tracks[0])
+            else:
+                self._play_local_orbit_track(tracks[0], force=True)
             return
         index = self._find_index(tracks, current)
         if index < 0:
             index = self._local_orbit_index
         mode = self._disk_repeat_mode
         if automatic and mode == "track":
-            self._play_local_orbit_track(current, force=True)
+            if background:
+                self._play_local_orbit_background(current)
+            else:
+                self._play_local_orbit_track(current, force=True)
             return
         if mode == "shuffle":
             candidates = [
@@ -8411,17 +8742,27 @@ class MainPage(QWidget):
             target = tracks[index + 1]
         else:
             self.player.stop()
-            self.radio_page.set_playing(False)
-            self.play_button.set_mode("play")
+            if background:
+                self._player_context = None
+            else:
+                self.radio_page.set_playing(False)
+                self.play_button.set_mode("play")
             return
         self.player.stop()
-        self._play_local_orbit_track(target, force=True)
+        if background:
+            self._play_local_orbit_background(target)
+        else:
+            self._play_local_orbit_track(target, force=True)
 
-    def _local_prev(self) -> None:
+    def _local_prev(self, background: bool = False) -> None:
         tracks = self._local_orbit_tracks
         if not tracks:
             return
-        current = self._current or self._local_track
+        current = (
+            self._audio_track
+            if background
+            else (self._current or self._local_track)
+        )
         if current is None:
             return
         index = self._find_index(tracks, current)
@@ -8433,7 +8774,37 @@ class MainPage(QWidget):
             self.player.seek(0)
             return
         self.player.stop()
-        self._play_local_orbit_track(target, force=True)
+        if background:
+            self._play_local_orbit_background(target)
+        else:
+            self._play_local_orbit_track(target, force=True)
+
+    def _play_local_orbit_background(
+        self, track, start_at: int = 0
+    ) -> None:  # noqa: ANN001
+        if track is None:
+            return
+        self._local_orbit_active = True
+        self._local_track = track
+        self._local_position = max(0, int(start_at))
+        self._local_duration = max(
+            0, int(getattr(track, "duration_ms", 0) or 0)
+        )
+        self._local_orbit_index = self._find_index(
+            self._local_orbit_tracks, track
+        )
+        self._audio_context = "local"
+        self._audio_track = track
+        self._player_context = "local"
+        self._loading_track_id = None
+        self._background_load = False
+        stream_url = str(getattr(track, "stream_url", "") or "")
+        self._switching = True
+        if stream_url:
+            self.player.play_url(stream_url, start_at)
+        else:
+            self.player.play_file(Path(track.path), start_at)
+        self._switching = False
 
     def _stop_local_orbit(self) -> None:
         if not self._local_orbit_active and self._play_context != "local":
@@ -8535,29 +8906,50 @@ class MainPage(QWidget):
         force: bool = False,
         start_at: int = 0,
         recover: bool = False,
+        background: bool = False,
     ) -> None:
         if context == "disk" or getattr(track, "is_disk", False):
             self._play_disk_track(
-                track, start_at=start_at, force=force
+                track,
+                start_at=start_at,
+                force=force,
+                background=background,
             )
             return
-        if self._local_orbit_active:
+        if self._local_orbit_active and not background:
             # Запуск другого трека не снимает закреплённый «Проводник»:
             # сессия орбиты ждёт возврата, пока её не закроют крестиком.
             self._park_local_orbit()
-        self.radio_page.set_speed_locked(False)
-        self.radio_page.set_local_repeat_enabled(False)
-        self.radio_page.set_repeat_mode(
-            "track" if self._repeat else "off"
-        )
+        if not background:
+            self.radio_page.set_speed_locked(False)
+            self.radio_page.set_local_repeat_enabled(False)
+            self.radio_page.set_repeat_mode(
+                "track" if self._repeat else "off"
+            )
         if not recover:
             self._recovering = 0
-        if context is not None:
-            self._play_context = context
-        if context == "album":
+        target = context
+        if target is None:
+            target = (
+                self._audio_context if background else self._play_context
+            )
+        if target is None:
+            target = self._play_context
+        if background:
+            self._audio_context = target
+            self._audio_track = track
+            self._background_load = True
+        else:
+            if context is not None:
+                self._play_context = context
+            self._audio_context = self._play_context
+            self._audio_track = track
+            self._background_load = False
+        if target == "album":
             self._album_played_id = int(track.id)
         if (
-            not force
+            not background
+            and not force
             and self._current is not None
             and int(self._current.id) == int(track.id)
             and self.player.has_source
@@ -8568,18 +8960,19 @@ class MainPage(QWidget):
 
         self._switching = True
         self._restore_generation += 1
-        self._clear_track_info()
+        if not background:
+            self._clear_track_info()
         self.service.begin_load(int(track.id))
         self.player.stop()
-        if self._play_context == "wave":
+        if target == "wave":
             self._wave_track = track
             self._wave_position = max(0, int(start_at))
             self._wave_duration = 0
-        elif self._play_context == "likes":
+        elif target == "likes":
             self._likes_track = track
             self._likes_position = max(0, int(start_at))
             self._likes_duration = 0
-        elif self._play_context == "echo":
+        elif target == "echo":
             self._echo_track = track
             self._echo_position = max(0, int(start_at))
             self._echo_duration = 0
@@ -8587,27 +8980,27 @@ class MainPage(QWidget):
 
         self._play_token += 1
         token = self._play_token
-        self._current = track
-        self._sync_likes_playback_active()
-        self._sync_album_playback_active()
+        if not background:
+            self._current = track
+            self._sync_likes_playback_active()
+            self._sync_album_playback_active()
         self._loading_track_id = int(track.id)
-        if self._play_context == "likes":
-            self.likes_page.list.set_loading(int(track.id), True)
-        if self._play_context == "echo" and self._echo_active_list is not None:
-            self._echo_active_list.set_loading(int(track.id), True)
-        self.radio_page.set_loading(
-            True, orbit=self._play_context == "wave"
-        )
-        self.play_button.set_mode("loading")
-        self.seek.setEnabled(False)
-        self.download_button.setEnabled(False)
+        if not background:
+            if target == "likes":
+                self.likes_page.list.set_loading(int(track.id), True)
+            if target == "echo" and self._echo_active_list is not None:
+                self._echo_active_list.set_loading(int(track.id), True)
+            self.radio_page.set_loading(True, orbit=target == "wave")
+            self.play_button.set_mode("loading")
+            self.seek.setEnabled(False)
+            self.download_button.setEnabled(False)
         self._load_watchdog.start(45000)
 
         download = self._download_next
         self._download_next = False
         self._last_progress = -1
         self._last_progress_at = time.monotonic()
-        source = self._playback_source_for(track, download)
+        source = self._playback_source_for(track, download, target)
         run_task(
             source,
             track,
@@ -8926,12 +9319,28 @@ class MainPage(QWidget):
     ) -> None:
         if token != self._play_token:
             return
+        background = self._background_load
+        self._background_load = False
         self._load_watchdog.stop()
         self._loading_track_id = None
-        self.download_button.setEnabled(True)
         kind, path, url, bitrate = source
         self._loaded_track_id = int(track.id)
         self._loaded_audio_path = Path(path) if path is not None else None
+        if background:
+            seek_to = self._pending_seek
+            self._pending_seek = 0
+            self._player_context = self._audio_context
+            self._audio_track = track
+            if kind == "url":
+                self.player.play_url(url, seek_to)
+            else:
+                self.player.play_file(path, seek_to)
+            self._switching = False
+            self._recovering = 0
+            if self._player_context == "wave":
+                self._wave_feedback_started(track)
+            return
+        self.download_button.setEnabled(True)
         bitrate_text = (
             f"{bitrate} кбит/с"
             if bitrate
@@ -8969,38 +9378,49 @@ class MainPage(QWidget):
         self.radio_page.refresh_visuals()
 
         if self._play_context == "wave":
-            if self._orbit_shuffle_active:
-                self._wave_track = track
-            elif not self.offline:
-                if not self._wave_radio_sent:
-                    self._wave_radio_sent = True
-                    run_task(
-                        self.service.wave_radio_started,
-                        self._wave_station,
-                        on_error=lambda _e: None,
-                    )
+            self._wave_feedback_started(track)
+
+    def _wave_feedback_started(self, track: Track) -> None:
+        if self._orbit_shuffle_active:
+            self._wave_track = track
+        elif not self.offline:
+            if not self._wave_radio_sent:
+                self._wave_radio_sent = True
                 run_task(
-                    self.service.wave_track_started,
-                    int(track.id),
-                    self._wave_batch_id,
+                    self.service.wave_radio_started,
                     self._wave_station,
                     on_error=lambda _e: None,
                 )
-                index = self._find_index(self._wave_tracks, track)
-                if index >= len(self._wave_tracks) - 3:
-                    self._load_wave(reset=False)
-            elif 0 <= self._offline_index < len(self._offline_queue):
-                self._wave_track = self._offline_queue[self._offline_index]
+            run_task(
+                self.service.wave_track_started,
+                int(track.id),
+                self._wave_batch_id,
+                self._wave_station,
+                on_error=lambda _e: None,
+            )
+            index = self._find_index(self._wave_tracks, track)
+            if index >= len(self._wave_tracks) - 3:
+                self._load_wave(reset=False)
+        elif 0 <= self._offline_index < len(self._offline_queue):
+            self._wave_track = self._offline_queue[self._offline_index]
 
     def _on_stream_error(self, token: int, message: str) -> None:
         if token != self._play_token:
             return
+        background = self._background_load
+        self._background_load = False
         self._load_watchdog.stop()
         self._switching = False
         self._loading_track_id = None
+        self._player_context = None
+        if background:
+            if self.offline:
+                self._toast("Не удалось воспроизвести скачанный трек")
+            else:
+                self._toast_top_error(message)
+            return
         self.download_button.setEnabled(False)
         self.play_button.set_mode("play")
-        self._player_context = None
         self.radio_page.set_loading(False)
         if self._current is not None:
             self.likes_page.list.set_loading(int(self._current.id), False)
@@ -9015,6 +9435,8 @@ class MainPage(QWidget):
             self._toast_top_error(message)
 
     def _on_load_progress(self, value: int) -> None:
+        if self._background_load or _is_background_playback_for(self):
+            return
         value = max(0, min(100, int(value)))
         if value > self._last_progress:
             self._last_progress = value
@@ -9022,7 +9444,7 @@ class MainPage(QWidget):
             self.radio_page.set_load_progress(value)
 
     def _on_load_timeout(self) -> None:
-        if self._current is None:
+        if self._current is None and self._audio_track is None:
             return
         if (
             self._last_progress >= 0
@@ -9030,8 +9452,15 @@ class MainPage(QWidget):
         ):
             self._load_watchdog.start(45000)
             return
+        background = self._background_load
+        self._background_load = False
         self._switching = False
         self._loading_track_id = None
+        if background:
+            self._player_context = None
+            if self.offline:
+                self._toast("Не удалось открыть скачанный трек")
+            return
         self.download_button.setEnabled(False)
         self.play_button.set_mode("play")
         self.radio_page.set_loading(False)
@@ -9040,6 +9469,13 @@ class MainPage(QWidget):
             self._toast("Не удалось открыть скачанный трек")
 
     def _toggle_play(self) -> None:
+        settings = getattr(self, "settings", None)
+        individual = bool(
+            getattr(settings, "per_tab_playback", False)
+        )
+        if not individual and _visible_owns_audio_for(self):
+            self.player.toggle()
+            return
         if self._mode == "disk":
             if self._local_orbit_active and self.player.has_source:
                 self.player.toggle()
@@ -9243,50 +9679,79 @@ class MainPage(QWidget):
 
     # ------------------------------------------------------------- media keys
 
+    def _background_next(self, automatic: bool = False) -> None:
+        if self._audio_track is None or self._audio_context is None:
+            self._next_track(automatic)
+            return
+        saved_context = self._play_context
+        saved_current = self._current
+        self._play_context = self._audio_context
+        self._current = self._audio_track
+        try:
+            self._next_track(automatic, background=True)
+        finally:
+            self._play_context = saved_context
+            self._current = saved_current
+
+    def _background_prev(self) -> None:
+        if self._audio_track is None or self._audio_context is None:
+            self._prev_track()
+            return
+        saved_context = self._play_context
+        saved_current = self._current
+        self._play_context = self._audio_context
+        self._current = self._audio_track
+        try:
+            self._prev_track(background=True)
+        finally:
+            self._play_context = saved_context
+            self._current = saved_current
+
     def media_play_pause(self) -> None:
-        if (
-            not self.service.is_ready
-            and self._play_context not in {"local", "disk"}
-        ):
+        context = self._audio_context or self._play_context
+        if not self.service.is_ready and context not in {"local", "disk"}:
             return
         logger.info("Мультимедиа: play/pause")
+        if self.player.has_source:
+            self.player.toggle()
+            return
         self._toggle_play()
 
     def media_next(self) -> None:
-        if (
-            not self.service.is_ready
-            and self._play_context not in {"local", "disk"}
-        ):
+        context = self._audio_context or self._play_context
+        if not self.service.is_ready and context not in {"local", "disk"}:
             return
         logger.info("Мультимедиа: следующий трек")
-        if self._radio_display_track() is None:
+        if self._audio_track is not None and self._player_context is not None:
+            self._background_next(automatic=False)
+        elif self._radio_display_track() is None:
             self._toggle_play()
         else:
             self._next_track(automatic=False)
 
     def media_prev(self) -> None:
-        if (
-            not self.service.is_ready
-            and self._play_context not in {"local", "disk"}
-        ):
+        context = self._audio_context or self._play_context
+        if not self.service.is_ready and context not in {"local", "disk"}:
             return
         logger.info("Мультимедиа: предыдущий трек")
-        if self._radio_display_track() is None:
+        if self._audio_track is not None and self._player_context is not None:
+            self._background_prev()
+        elif self._radio_display_track() is None:
             self._toggle_play()
         else:
             self._prev_track()
 
     def media_stop(self) -> None:
-        if (
-            not self.service.is_ready
-            and self._play_context not in {"local", "disk"}
-        ):
+        context = self._audio_context or self._play_context
+        if not self.service.is_ready and context not in {"local", "disk"}:
             return
         logger.info("Мультимедиа: стоп")
         self.player.pause()
 
-    def _next_track(self, automatic: bool) -> None:
-        if self._mode == "album" and self._album_tracks:
+    def _next_track(
+        self, automatic: bool, background: bool = False
+    ) -> None:
+        if self._mode == "album" and self._album_tracks and not background:
             # В открытом альбоме «вперёд» всегда листает список альбома,
             # даже если трек пришёл из орбиты.
             self._play_context = "album"
@@ -9298,9 +9763,13 @@ class MainPage(QWidget):
             self._offline_next(automatic)
             return
         if self._play_context == "local":
-            self._local_next(automatic)
+            self._local_next(automatic, background=background)
             return
-        if self._mode == "wave" and self._play_context != "wave":
+        if (
+            self._mode == "wave"
+            and self._play_context != "wave"
+            and not background
+        ):
             # Вернулись на орбиту из альбома или «Звёзд»: следующий трек
             # должен быть из обновлённой орбиты, а не из чужой очереди.
             self._refresh_wave(keep_seed=True)
@@ -9323,11 +9792,14 @@ class MainPage(QWidget):
         ):
             target = self._disk_repeat_target(current)
             if target is not None:
-                self._play_disk_track(target, force=True)
+                self._play_disk_track(
+                    target, force=True, background=background
+                )
                 return
 
         if (
             not automatic
+            and not background
             and self._mode == "album"
             and self._album_tracks
             and self._find_index(self._album_tracks, current) >= 0
@@ -9353,14 +9825,27 @@ class MainPage(QWidget):
                         self.player.toggle()
                 else:
                     self.player.stop()
-                    self._play_track(target, context="album", force=True)
+                    self._play_track(
+                        target,
+                        context="album",
+                        force=True,
+                        background=background,
+                    )
                 return
 
         self.player.stop()
         if 0 <= index < len(tracks) - 1:
-            self._play_track(tracks[index + 1], context=self._play_context)
+            self._play_track(
+                tracks[index + 1],
+                context=self._play_context,
+                background=background,
+            )
             return
 
+        if background:
+            self.player.stop()
+            self._player_context = None
+            return
         if self._play_context == "wave":
             self._autoplay_after_load = True
             self._load_wave(reset=False)
@@ -9374,14 +9859,14 @@ class MainPage(QWidget):
             self.player.stop()
             self.play_button.set_mode("play")
 
-    def _prev_track(self) -> None:
+    def _prev_track(self, background: bool = False) -> None:
         if self._orbit_shuffle_active and self._play_context == "wave":
             self._advance_orbit_shuffle(False)
             return
         if self._play_context == "local":
-            self._local_prev()
+            self._local_prev(background=background)
             return
-        if self._mode == "album" and self._album_tracks:
+        if self._mode == "album" and self._album_tracks and not background:
             self._play_context = "album"
             QTimer.singleShot(0, self._center_album_track)
         if self.offline and self._play_context == "wave":
@@ -9394,7 +9879,11 @@ class MainPage(QWidget):
         index = self._find_index(tracks, current)
         if index > 0:
             self._note_skip()
-            self._play_track(tracks[index - 1], context=self._play_context)
+            self._play_track(
+                tracks[index - 1],
+                context=self._play_context,
+                background=background,
+            )
         else:
             self.player.seek(0)
 
@@ -10935,6 +11424,20 @@ class MainPage(QWidget):
     def _on_position(self, position: int) -> None:
         if not self.player.has_source:
             return
+        if _is_background_playback_for(self):
+            position = max(0, int(position))
+            context = self._player_context
+            if context == "wave":
+                self._wave_position = position
+            elif context == "likes":
+                self._likes_position = position
+            elif context == "echo":
+                self._echo_position = position
+            elif context == "disk":
+                self._disk_position = position
+            elif context == "local":
+                self._local_position = position
+            return
         if (
             self._play_context in {"disk", "local", "likes"}
             and self._player_context != self._play_context
@@ -10971,7 +11474,8 @@ class MainPage(QWidget):
 
     def _on_player_failed(self, message: str) -> None:
         logger.warning("Ошибка воспроизведения: %s", message)
-        track = self._current
+        background = _is_background_playback_for(self)
+        track = self._audio_track if background else self._current
         if track is None:
             if self.offline:
                 self._toast("Не удалось воспроизвести скачанный трек")
@@ -10981,24 +11485,51 @@ class MainPage(QWidget):
         if self.offline:
             self._toast("Не удалось воспроизвести скачанный трек")
             return
-        position = max(0, self.player.position, self._last_position)
+        position = max(0, self.player.position)
+        if not background:
+            position = max(position, self._last_position)
         if self.player.is_streaming and self._recovering < 2:
             self._recovering += 1
             self._play_track(
-                track, force=True, start_at=position, recover=True
+                track,
+                force=True,
+                start_at=position,
+                recover=True,
+                background=background,
+                context=self._audio_context if background else None,
             )
             return
         if self.player.is_streaming and self._recovering < 3:
             self._recovering += 1
             self._download_next = True
             self._play_track(
-                track, force=True, start_at=position, recover=True
+                track,
+                force=True,
+                start_at=position,
+                recover=True,
+                background=background,
+                context=self._audio_context if background else None,
             )
             return
         self._toast_top_error(message)
 
     def _on_duration(self, duration: int) -> None:
         duration = max(0, int(duration))
+        if _is_background_playback_for(self):
+            context = self._player_context
+            if duration <= 0:
+                return
+            if context == "wave":
+                self._wave_duration = duration
+            elif context == "likes":
+                self._likes_duration = duration
+            elif context == "echo":
+                self._echo_duration = duration
+            elif context == "disk":
+                self._disk_duration = duration
+            elif context == "local":
+                self._local_duration = duration
+            return
         if (
             self._play_context in {"disk", "local"}
             and self._player_context != self._play_context
@@ -11033,9 +11564,32 @@ class MainPage(QWidget):
 
     def _seek_released(self) -> None:
         self._seeking = False
-        self.player.seek(self.seek.value())
+        self._seek_requested(self.seek.value())
+
+    def _seek_requested(self, value: int) -> None:
+        position = max(0, int(value))
+        if _visible_owns_audio_for(self):
+            self.player.seek(position)
+            return
+        context = self._play_context
+        if context == "disk":
+            self._disk_position = position
+        elif context == "likes":
+            self._likes_position = position
+        elif context == "echo":
+            self._echo_position = position
+        elif context == "wave":
+            self._wave_position = position
+        elif context == "local":
+            self._local_position = position
+        self._apply_position_ui(self.seek.maximum(), position)
 
     def _on_playing_changed(self, playing: bool) -> None:
+        if _is_background_playback_for(self):
+            _set_global_player_visible(self, False)
+            self.save_playback_state()
+            return
+        _set_global_player_visible(self, False)
         self._sync_likes_playback_active()
         self._sync_album_playback_active()
         focus = self._albums_playback_focus()
@@ -11118,38 +11672,36 @@ class MainPage(QWidget):
             self.save_playback_state()
 
     def save_playback_state(self) -> None:
-        if self._closing or self._switching or self._current is None:
+        background = _is_background_playback_for(self)
+        context = (
+            self._audio_context if background else self._play_context
+        )
+        track = self._audio_track if background else self._current
+        if self._closing or self._switching or track is None:
             return
         if not self.settings.remember_position:
             return
-        if self._play_context == "disk":
-            track = self._current or self._disk_track
+        if context == "disk":
             path = getattr(track, "path", None)
-            if track is None or path is None:
+            if path is None:
                 return
             position = max(0, int(self._disk_position))
             if (
                 self._player_context == "disk"
                 and self.player.has_source
-                and self._current is not None
-                and int(self._current.id) == int(track.id)
+                and self._audio_track is not None
+                and int(self._audio_track.id) == int(track.id)
             ):
                 position = max(0, int(self.player.position))
             self.settings.disk_track_path = str(path)
             self.settings.disk_position = position
             self.settings.disk_saved_at = time.time()
             return
-        if self._play_context == "wave":
-            track = self._current or self._wave_track
-        elif self._wave_track is not None:
-            track = self._wave_track
-        else:
-            return
-        if track is None:
+        if context != "wave":
             return
         position = self._wave_position
-        if self.player.has_source and self._current is not None:
-            if int(self._current.id) == int(track.id):
+        if self.player.has_source and self._audio_track is not None:
+            if int(self._audio_track.id) == int(track.id):
                 position = max(0, int(self.player.position))
         self.settings.wave_track_id = int(track.id)
         self.settings.wave_position = position
@@ -11733,6 +12285,7 @@ class MainWindow(QMainWindow):
         self._startup_revealed = True
         if self._start_minimized:
             return
+        logger.info("startup: показываем готовое окно")
         self.show()
         self.raise_()
 
@@ -11869,14 +12422,12 @@ class MainWindow(QMainWindow):
         menu.addSeparator()
         self._tray_pause_action = menu.addAction("Пауза")
         self._tray_pause_action.triggered.connect(
-            self.main_page._toggle_play
+            self.main_page.media_play_pause
         )
         next_track = menu.addAction("Следующий трек")
-        next_track.triggered.connect(
-            lambda: self.main_page._next_track(automatic=False)
-        )
+        next_track.triggered.connect(self.main_page.media_next)
         prev_track = menu.addAction("Предыдущий трек")
-        prev_track.triggered.connect(self.main_page._prev_track)
+        prev_track.triggered.connect(self.main_page.media_prev)
         menu.addSeparator()
         quit_action = menu.addAction("Закрыть приложение")
         quit_action.triggered.connect(self._quit_from_tray)
@@ -11903,13 +12454,13 @@ class MainWindow(QMainWindow):
         self._tray_hide_timer.timeout.connect(self._maybe_hide_tray_mini)
         self._tray_mini = TrayMiniPlayer(self.loader)
         self._tray_mini.prevRequested.connect(
-            self.main_page._prev_track
+            self.main_page.media_prev
         )
         self._tray_mini.playRequested.connect(
-            self.main_page._toggle_play
+            self.main_page.media_play_pause
         )
         self._tray_mini.nextRequested.connect(
-            lambda: self.main_page._next_track(automatic=False)
+            self.main_page.media_next
         )
         self._tray_mini.hovered.connect(
             self._tray_hide_timer.stop
@@ -12056,7 +12607,10 @@ class MainWindow(QMainWindow):
                 self._schedule_tray_mini_hide()
 
     def _update_tray_mini(self) -> None:
-        track = self.main_page._current
+        track = (
+            self.main_page._audio_track
+            or self.main_page._current
+        )
         if track is not None:
             cover_url = ""
             try:

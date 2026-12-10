@@ -119,6 +119,7 @@ class Settings:
         "autostart": False,
         "autoplay_on_start": False,
         "remember_position": True,
+        "per_tab_playback": False,
         "download_likes_on_start": False,
         "offline_mode": False,
         "download_layout": "album",
@@ -511,6 +512,14 @@ class Settings:
         self.set("remember_position", bool(value))
         if not value:
             self.clear_saved_track()
+
+    @property
+    def per_tab_playback(self) -> bool:
+        return bool(self._data.get("per_tab_playback", False))
+
+    @per_tab_playback.setter
+    def per_tab_playback(self, value: bool) -> None:
+        self.set("per_tab_playback", bool(value))
 
     @property
     def download_likes_on_start(self) -> bool:

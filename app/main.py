@@ -243,9 +243,8 @@ def main() -> int:
     # Офлайн-старт с сохранённым входом: не показываем промежуточные
     # состояния (заглушку орбиты, «Проводник», загрузку), только итог.
     defer_startup = bool(
-        settings.token
-        and settings.offline_mode
-        and "--login" not in sys.argv
+        "--login" not in sys.argv
+        and (not settings.token or settings.offline_mode)
     )
     if defer_startup:
         window.defer_startup_show(minimized="--minimized" in sys.argv)

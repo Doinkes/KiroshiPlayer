@@ -1144,6 +1144,7 @@ class RadioPage(QWidget):
         self._offline_mode = False
         self._guest_mode = False
         self._bottom_player_visible = True
+        self._global_playback_active = False
         self._likes_tracks_visible = True
         self._likes_playback_active = False
         self._album_playback_active = False
@@ -3533,11 +3534,31 @@ class RadioPage(QWidget):
         self._ambient_enabled = enabled
         self.update()
 
+    def ensure_player_visible(self) -> None:
+        """Показывает нижний плеер для трека текущей вкладки."""
+        self._set_player_visible(True)
+
+    def set_global_playback_active(self, active: bool) -> None:
+        """Держит нижний плеер видимым, пока играет общий трек.
+
+        При переключении вкладок у новой вкладки может не быть своего
+        выбранного трека, но музыка продолжает звучать с прежней.
+        """
+        active = bool(active)
+        if active == self._global_playback_active:
+            return
+        self._global_playback_active = active
+        if active:
+            self._set_player_visible(True)
+            return
+        desired = self._surface_player_visible()
+        self._set_player_visible(True if desired is None else desired)
+
     def _set_player_visible(self, visible: bool) -> None:
         """Скрывает нижний плеер на главном экране «Поиска»."""
         if not hasattr(self, "play_button"):
             return
-        visible = bool(visible)
+        visible = bool(visible) or self._global_playback_active
         self._bottom_player_visible = visible
         for widget in (
             self.speaker_button,
