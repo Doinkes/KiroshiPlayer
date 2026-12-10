@@ -385,7 +385,11 @@ class SeekSlider(QSlider):
                 )
             if self._markers:
                 marker_color = (
-                    QColor("#6B5A12") if light else QColor("#8C7A2E")
+                    QColor("#C98000") if light else QColor("#FFD84A")
+                )
+                painter.save()
+                painter.setRenderHint(
+                    QPainter.RenderHint.Antialiasing, False
                 )
                 painter.setBrush(marker_color)
                 for marker in self._markers:
@@ -394,15 +398,16 @@ class SeekSlider(QSlider):
                     ratio_marker = (
                         (marker - self.minimum()) / span if span > 0 else 0.0
                     )
-                    marker_x = half + ratio_marker * length
+                    marker_x = round(half + ratio_marker * length)
                     painter.drawRect(
                         QRectF(
-                            marker_x - 1.25,
+                            marker_x - 1.75,
                             center_y - 6.0,
-                            2.5,
+                            3.5,
                             12.0,
                         )
                     )
+                painter.restore()
             painter.setBrush(knob)
             painter.drawEllipse(QPointF(pos, center_y), half, half)
         else:
