@@ -46,6 +46,7 @@ from app.config import (
 from app.covers import CoverLoader
 from app.runtime import cleanup_runtime_dirs, current_meipass
 from app.service import MusicService
+from app.tls import configure_tls_trust
 from app.ui.main_window import MainWindow
 from app.ui.theme import apply_theme, set_windows_app_id
 from app.workers import run_task
@@ -207,6 +208,7 @@ def main() -> int:
     set_windows_app_id()
     _install_faulthandler()
     logger = _setup_logging()
+    configure_tls_trust()
     removed = cleanup_runtime_dirs(RUNTIME_DIR)
     if removed:
         logger.info(

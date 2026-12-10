@@ -83,6 +83,17 @@ class SlowDownload(ServiceError):
     """Соединение есть, но данные идут слишком медленно."""
 
 
+_TLS_ERROR_MARKERS = (
+    "certificate verify failed",
+    "certificate_verify_failed",
+    "certificate has expired",
+    "unable to get local issuer",
+    "self-signed certificate",
+    "unknownissuer",
+    "sslcertverificationerror",
+)
+
+
 def _translate_error(exc: Exception) -> Exception:
     if isinstance(exc, UnauthorizedError):
         return AuthError("Сессия истекла — войдите в аккаунт заново.")
@@ -90,6 +101,11 @@ def _translate_error(exc: Exception) -> Exception:
     lowered = text.lower()
     if "captcha" in lowered:
         return ServiceError("Сервис просит подтвердить вход. Попробуйте позже.")
+    if any(marker in lowered for marker in _TLS_ERROR_MARKERS):
+        return ServiceError(
+            "Не удалось проверить сертификат защищённого соединения. "
+            "Проверьте системное хранилище сертификатов (антивирус, прокси)."
+        )
     if isinstance(exc, YandexMusicError):
         return ServiceError(text)
     if isinstance(exc, OSError):
@@ -308,6 +324,11 @@ class MusicService:
                 device_name=device_display_name()
             )
         except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "device auth: не удалось получить код: %s",
+                exc,
+                exc_info=True,
+            )
             raise _translate_error(exc) from exc
         with self._lock:
             self._device_client = client
@@ -330,6 +351,11 @@ class MusicService:
         try:
             token = client.poll_device_token(str(device_code))
         except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "device auth: не удалось проверить код: %s",
+                exc,
+                exc_info=True,
+            )
             raise _translate_error(exc) from exc
         if token is None:
             return None
