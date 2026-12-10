@@ -3574,6 +3574,34 @@ def _track_path_key(track) -> str:  # noqa: ANN001
         return ""
 
 
+def _cue_target_for_position(track, tracks, position: int):  # noqa: ANN001
+    """CUE-трек того же файла, в который попадает позиция шкалы."""
+    key = _track_path_key(track)
+    if not key:
+        return None
+    candidates = [
+        item
+        for item in tracks
+        if getattr(item, "is_cue_segment", False)
+        and _track_path_key(item) == key
+    ]
+    if not candidates:
+        return None
+    candidates.sort(
+        key=lambda item: int(getattr(item, "cue_start_ms", 0) or 0)
+    )
+    position = max(0, int(position))
+    for item in candidates:
+        start = int(getattr(item, "cue_start_ms", 0) or 0)
+        end = int(getattr(item, "cue_end_ms", 0) or 0)
+        if start <= position < end:
+            return item
+    for item in candidates:
+        if position < int(getattr(item, "cue_start_ms", 0) or 0):
+            return item
+    return candidates[-1]
+
+
 def _track_source_available(track) -> bool:  # noqa: ANN001
     if str(getattr(track, "stream_url", "") or "").strip():
         return True
@@ -5346,7 +5374,12 @@ class MainPage(QWidget):
         self.player_cover.set_url(
             track.get_cover_url("400x400"), "400x400"
         )
-        self.radio_page.set_track(track, False)
+        self.radio_page.set_track(
+            track,
+            False,
+            duration=duration,
+            position=position,
+        )
         self.radio_page.set_track_downloaded(False)
         _apply_seek_markers_for(self, track)
         stream_url = str(getattr(track, "stream_url", "") or "")
@@ -5692,7 +5725,12 @@ class MainPage(QWidget):
         self.radio_page.set_local_orbit(True)
         self.radio_page.set_local_repeat_enabled(True)
         self.radio_page.set_repeat_mode(self._disk_repeat_mode)
-        self.radio_page.set_track(track, False)
+        self.radio_page.set_track(
+            track,
+            False,
+            duration=self._disk_duration,
+            position=self._disk_position,
+        )
         self.radio_page.set_track_downloaded(False)
         _apply_seek_markers_for(self, track)
         self.radio_page.set_local_bookmarked(
@@ -9208,7 +9246,12 @@ class MainPage(QWidget):
         # Сначала оформляем новый трек: set_track() сбрасывает шкалу,
         # поэтому запускать воспроизведение нужно после него, иначе
         # длительность и позиция от BASS будут затёрты нулями.
-        self.radio_page.set_track(track, False)
+        self.radio_page.set_track(
+            track,
+            False,
+            duration=self._disk_duration,
+            position=self._disk_position,
+        )
         self.radio_page.set_track_downloaded(False)
         _apply_seek_markers_for(self, track)
         stream_url = str(getattr(track, "stream_url", "") or "")
@@ -9365,7 +9408,12 @@ class MainPage(QWidget):
         self.radio_page.set_repeat_mode(self._disk_repeat_mode)
         self.radio_page.set_loading(False)
         self.radio_page.release_loading()
-        self.radio_page.set_track(track, False)
+        self.radio_page.set_track(
+            track,
+            False,
+            duration=self._local_duration,
+            position=self._local_position,
+        )
         self.radio_page.set_track_downloaded(False)
         _apply_seek_markers_for(self, track)
         self.radio_page.set_local_bookmarked(
@@ -9678,7 +9726,12 @@ class MainPage(QWidget):
         self.radio_page.set_local_orbit(True)
         self.radio_page.set_local_repeat_enabled(True)
         self.radio_page.set_repeat_mode(self._disk_repeat_mode)
-        self.radio_page.set_track(track, False)
+        self.radio_page.set_track(
+            track,
+            False,
+            duration=self._local_duration,
+            position=self._local_position,
+        )
         _apply_seek_markers_for(self, track)
         self.radio_page.set_local_bookmarked(
             self.disk_page.track_bookmarked(track)
@@ -12601,6 +12654,32 @@ class MainPage(QWidget):
 
     def _seek_requested(self, value: int) -> None:
         position = max(0, int(value))
+        track = self._current
+        if (
+            track is not None
+            and getattr(track, "is_cue_segment", False)
+            and self._play_context in {"disk", "local"}
+        ):
+            if self._play_context == "local":
+                pool = list(self._local_orbit_tracks)
+            else:
+                pool = list(self.disk_page.playback_tracks)
+                if not pool:
+                    pool = list(self.disk_page.tracks)
+            target = _cue_target_for_position(track, pool, position)
+            if (
+                target is not None
+                and int(target.id) != int(track.id)
+            ):
+                if self._play_context == "local":
+                    self._play_local_orbit_track(
+                        target, start_at=position, force=True
+                    )
+                else:
+                    self._play_disk_track(
+                        target, start_at=position, force=True
+                    )
+                return
         if _visible_owns_audio_for(self):
             self.player.seek(position)
             return

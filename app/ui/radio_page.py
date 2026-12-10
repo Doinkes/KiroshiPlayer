@@ -2650,6 +2650,9 @@ class RadioPage(QWidget):
         track: Track | None,
         liked: bool,
         cover: QPixmap | None = None,
+        *,
+        duration: int | None = None,
+        position: int | None = None,
     ) -> None:
         if track is None:
             self.clear()
@@ -2679,6 +2682,16 @@ class RadioPage(QWidget):
                 self._ambient_colors = []
             self.cover.set_url(cover_url, "600x600")
         self._reset_progress()
+        if duration is not None:
+            self._duration = max(0, int(duration))
+            self.seek.setRange(0, self._duration)
+        if position is not None:
+            self._position = max(
+                0, min(int(position), self.seek.maximum())
+            )
+            self.seek.setValue(self._position)
+            self.time_current.setText(format_duration(self._position))
+        self._update_time_total()
         self._update_elide()
         self.set_liked(liked)
         self._enable_controls(True)

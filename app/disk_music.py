@@ -39,7 +39,7 @@ COVER_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
 _FOLDER_COVER_CACHE: dict[tuple[Path, bool], Path | None] = {}
 DISK_COVER_DIR = CACHE_DIR / "disk_covers"
 DISK_LIBRARY_CACHE = CACHE_DIR / "disk_library.json"
-DISK_LIBRARY_VERSION = 6
+DISK_LIBRARY_VERSION = 7
 _YEAR_PREFIX = re.compile(r"^\d{4}\s*-\s*")
 _TRACK_PREFIX = re.compile(r"^\s*\d{1,3}[.\s-]+")
 _ID_SUFFIX = re.compile(r"\s*\[[^\]]*\]\s*$")
@@ -418,9 +418,26 @@ def _read_playlist(path: Path, root: Path) -> list[DiskTrack]:
     return tracks
 
 
+def _cue_text_usable(text: str) -> bool:
+    value = str(text or "").strip()
+    if not value or looks_broken_tag(value):
+        return False
+    if value[0] in ".?":
+        return False
+    return any(char.isalnum() for char in value)
+
+
 def _decode_cue(path: Path) -> str:
     data = path.read_bytes()
-    for encoding in ("utf-8-sig", "cp1251", "shift_jis", "cp932", "latin-1"):
+    try:
+        from charset_normalizer import from_bytes
+
+        best = from_bytes(data).best()
+        if best is not None:
+            return str(best)
+    except Exception:  # noqa: BLE001
+        pass
+    for encoding in ("utf-8-sig", "cp932", "shift_jis", "cp1251", "latin-1"):
         try:
             return data.decode(encoding)
         except UnicodeDecodeError:
@@ -459,6 +476,37 @@ def _cue_audio_path(cue_path: Path, raw: str) -> Path | None:
                 return entry
     except OSError:
         pass
+    # ExactAudioCopy часто ссылается на .wav, а рядом лежат .flac.
+    wanted_stem = Path(name).stem.casefold()
+    try:
+        for entry in cue_path.parent.iterdir():
+            if (
+                entry.is_file()
+                and entry.suffix.lower() in AUDIO_SUFFIXES
+                and entry.stem.casefold() == wanted_stem
+            ):
+                return entry
+    except OSError:
+        pass
+    # Если в CUE испорчена кодировка имени, ориентируемся на номер трека.
+    prefix_match = re.match(r"\s*(\d{1,3})[.\s_-]", wanted_stem)
+    if prefix_match is not None:
+        prefix = prefix_match.group(1)
+        try:
+            matches = [
+                entry
+                for entry in cue_path.parent.iterdir()
+                if entry.is_file()
+                and entry.suffix.lower() in AUDIO_SUFFIXES
+                and re.match(
+                    rf"\s*0*{int(prefix)}(?:[.\s_-]|$)",
+                    entry.stem,
+                )
+            ]
+        except OSError:
+            matches = []
+        if len(matches) == 1:
+            return matches[0]
     return None
 
 
@@ -581,6 +629,9 @@ def _read_cue(
     for audio, items in grouped.items():
         items.sort(key=lambda item: int(item.get("start_ms") or 0))
         duration = _audio_length_ms(audio)
+        file_meta = (
+            _read_track(audio, 0, root) if len(items) == 1 else None
+        )
         markers = tuple(
             sorted(
                 int(item.get("start_ms") or 0)
@@ -588,6 +639,8 @@ def _read_cue(
             )
         )
         cover = _embedded_cover(audio)
+        if cover is None and file_meta is not None:
+            cover = file_meta.cover_path
         if cover is None:
             cover = _folder_cover(audio.parent)
         if cover is None and audio.parent != root:
@@ -606,8 +659,13 @@ def _read_cue(
             str(item.get("performer") or "").strip() for item in items
         ]
         common_performer = next(
-            (name for name in performers if name), album_performer
+            (name for name in performers if _cue_text_usable(name)),
+            album_performer if _cue_text_usable(album_performer) else "",
         )
+        if not common_performer and file_meta is not None:
+            common_performer = (
+                file_meta.artists[0].name if file_meta.artists else ""
+            )
         if not common_performer:
             parent_name = audio.parent.name
             if _YEAR_PREFIX.match(parent_name) or _folder_cover(audio.parent):
@@ -626,11 +684,14 @@ def _read_cue(
                 end = duration
             length = max(0, end - start)
             title = str(item.get("title") or "").strip()
-            if not title:
+            if not _cue_text_usable(title) and file_meta is not None:
+                title = file_meta.title
+            if not _cue_text_usable(title):
                 title = f"Трек {int(item.get('number') or index + 1):02d}"
             performer = (
                 str(item.get("performer") or "").strip()
-                or common_performer
+                if _cue_text_usable(str(item.get("performer") or ""))
+                else common_performer
             )
             result.append(
                 DiskTrack(
