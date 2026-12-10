@@ -2653,6 +2653,7 @@ class RadioPage(QWidget):
         *,
         duration: int | None = None,
         position: int | None = None,
+        markers: list[int] | None = None,
     ) -> None:
         if track is None:
             self.clear()
@@ -2682,6 +2683,7 @@ class RadioPage(QWidget):
                 self._ambient_colors = []
             self.cover.set_url(cover_url, "600x600")
         self._reset_progress()
+        self.seek.set_markers(markers or [])
         if duration is not None:
             self._duration = max(0, int(duration))
             self.seek.setRange(0, self._duration)

@@ -3638,15 +3638,17 @@ def _timeline_duration_for(track) -> int:  # noqa: ANN001
 
 
 def _apply_seek_markers_for(page, track) -> None:  # noqa: ANN001
-    markers = (
-        list(getattr(track, "cue_markers_ms", ()) or ())
-        if getattr(track, "is_cue_segment", False)
-        else []
-    )
+    markers = _seek_markers_for(track)
     radio = getattr(page, "radio_page", None)
     setter = getattr(radio, "set_seek_markers", None)
     if setter is not None:
         setter(markers)
+
+
+def _seek_markers_for(track) -> list[int]:  # noqa: ANN001
+    if track is not None and getattr(track, "is_cue_segment", False):
+        return [int(value) for value in (getattr(track, "cue_markers_ms", ()) or ())]
+    return []
 
 
 def _is_background_playback_for(page: QWidget) -> bool:
@@ -5379,6 +5381,7 @@ class MainPage(QWidget):
             False,
             duration=duration,
             position=position,
+            markers=_seek_markers_for(track),
         )
         self.radio_page.set_track_downloaded(False)
         _apply_seek_markers_for(self, track)
@@ -5730,6 +5733,7 @@ class MainPage(QWidget):
             False,
             duration=self._disk_duration,
             position=self._disk_position,
+            markers=_seek_markers_for(track),
         )
         self.radio_page.set_track_downloaded(False)
         _apply_seek_markers_for(self, track)
@@ -9251,6 +9255,7 @@ class MainPage(QWidget):
             False,
             duration=self._disk_duration,
             position=self._disk_position,
+            markers=_seek_markers_for(track),
         )
         self.radio_page.set_track_downloaded(False)
         _apply_seek_markers_for(self, track)
@@ -9413,6 +9418,7 @@ class MainPage(QWidget):
             False,
             duration=self._local_duration,
             position=self._local_position,
+            markers=_seek_markers_for(track),
         )
         self.radio_page.set_track_downloaded(False)
         _apply_seek_markers_for(self, track)
@@ -9731,6 +9737,7 @@ class MainPage(QWidget):
             False,
             duration=self._local_duration,
             position=self._local_position,
+            markers=_seek_markers_for(track),
         )
         _apply_seek_markers_for(self, track)
         self.radio_page.set_local_bookmarked(

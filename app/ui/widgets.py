@@ -406,9 +406,9 @@ class SeekSlider(QSlider):
                     )
                     painter.drawRect(
                         QRectF(
-                            marker_x - 1.25,
+                            marker_x - 1.75,
                             center_y - 4.0,
-                            2.5,
+                            3.5,
                             8.0,
                         )
                     )
