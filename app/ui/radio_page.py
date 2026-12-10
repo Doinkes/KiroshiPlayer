@@ -2520,7 +2520,7 @@ class RadioPage(QWidget):
     def _build_more_menu(self) -> QMenu:
         menu = self._make_menu()
         offline = self._offline_mode
-        if self._disk_mode and not self._local_orbit:
+        if self._disk_mode:
             folder = menu.addAction("Играть папку в орбите")
             folder.triggered.connect(
                 lambda _checked=False: (

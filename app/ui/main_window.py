@@ -5285,8 +5285,53 @@ class MainPage(QWidget):
         elif self._play_context == "echo":
             self.radio_page.set_echo_playback(int(track.id), playing)
 
+    def _show_local_orbit_on_disk(self) -> None:
+        """Показывает закреплённый локальный трек в «Проводнике»."""
+        track = self._local_track or self._current
+        if track is None:
+            return
+        self._disk_track = track
+        self._disk_position = max(0, int(self._local_position))
+        self._disk_duration = max(0, int(self._local_duration))
+        self._play_context = "local"
+        self._current = track
+        self.radio_page.set_local_orbit(True)
+        self.radio_page.set_local_repeat_enabled(True)
+        self.radio_page.set_repeat_mode(self._disk_repeat_mode)
+        self.radio_page.set_track(track, False)
+        self.radio_page.set_track_downloaded(False)
+        self.radio_page.set_local_bookmarked(
+            self.disk_page.track_bookmarked(track)
+        )
+        stream_url = str(getattr(track, "stream_url", "") or "")
+        self._pending_bitrate_text = (
+            "Интернет-радио"
+            if stream_url
+            else self._bitrate_text(Path(track.path), track)
+        )
+        self._pending_format_info = (
+            ""
+            if stream_url
+            else self._format_info_text(Path(track.path), track)
+        )
+        self.radio_page.set_bitrate("")
+        self.radio_page.set_format_info("")
+        self.radio_page.set_speed_locked(bool(stream_url))
+        playing = self._player_context == "local" and self.player.is_playing
+        self.radio_page.set_duration(self._disk_duration)
+        self.radio_page.set_position(self._disk_position)
+        self.radio_page.set_playing(playing)
+        self.disk_page.set_current(int(track.id))
+        self.disk_page.set_play_state(playing)
+        self._apply_position_ui(self._disk_duration, self._disk_position)
+        self.radio_page.ensure_player_visible()
+        if playing:
+            self._flush_track_info()
+
     def _restore_tab_ui_paused(self, mode: str) -> None:
         """Показывает трек вкладки, не трогая фоновое воспроизведение."""
+        if self._local_orbit_active and mode not in {"wave", "disk"}:
+            self.radio_page.set_local_orbit(False, keep_caption=True)
         audio_track = getattr(self, "_audio_track", None)
         owns = bool(
             audio_track is not None
@@ -5303,6 +5348,9 @@ class MainPage(QWidget):
             )
 
         if mode == "disk":
+            if self._local_orbit_active and self._local_track is not None:
+                self._show_local_orbit_on_disk()
+                return
             if self._disk_track is None:
                 self._restore_saved_disk_track()
             track = self._disk_track
@@ -5339,6 +5387,10 @@ class MainPage(QWidget):
             self.radio_page.ensure_player_visible()
             if track_owned(track):
                 self._mark_visible_playing()
+            return
+        if self._local_orbit_active:
+            self._restore_local_orbit_ui()
+            self.radio_page.ensure_player_visible()
             return
         track = self._wave_track
         if track is None and self._wave_tracks:
@@ -7170,6 +7222,8 @@ class MainPage(QWidget):
         self._toast("Нет соединения — офлайн-режим остался включён")
 
     def _load_wave(self, reset: bool = False) -> None:
+        if reset and self._local_orbit_active:
+            self._stop_local_orbit()
         if reset:
             self._orbit_shuffle_active = False
         if self.offline:
@@ -7351,6 +7405,8 @@ class MainPage(QWidget):
         self.radio_page.set_position(0)
 
     def _refresh_wave(self, keep_seed: bool = False) -> None:
+        if self._local_orbit_active:
+            self._stop_local_orbit()
         self._orbit_shuffle_active = False
         self._orbit_shuffle_pool = []
         self._orbit_shuffle_queue = []
@@ -7536,6 +7592,8 @@ class MainPage(QWidget):
         station: str | None = None,
         display_title: str | None = None,
     ) -> None:
+        if self._local_orbit_active:
+            self._stop_local_orbit()
         self._orbit_shuffle_active = False
         self._orbit_shuffle_pool = []
         self._orbit_shuffle_queue = []
@@ -7717,6 +7775,8 @@ class MainPage(QWidget):
         self._start_artist_only(track, artist_id)
 
     def _start_artist_only(self, track: Track, artist_id: int) -> None:
+        if self._local_orbit_active:
+            self._stop_local_orbit()
         self._seed_play_next = True
         self._wave_seed = track
         self._wave_seed_id = int(track.id)
@@ -8067,6 +8127,8 @@ class MainPage(QWidget):
             )
             return
         seed_id = int(seed_id)
+        if self._local_orbit_active:
+            self._stop_local_orbit()
         if (
             self._wave_seed_id == seed_id
             and self._wave_track is not None
@@ -12494,16 +12556,20 @@ class MainWindow(QMainWindow):
         self.raise_()
         self.activateWindow()
 
+    def _toggle_window_from_tray(self) -> None:
+        if self.isVisible() and not self.isMinimized():
+            self._hide_tray_mini()
+            self.hide()
+            return
+        self._restore_from_tray()
+
     def _on_tray_activated(
         self, reason: QSystemTrayIcon.ActivationReason
     ) -> None:
         if reason == QSystemTrayIcon.ActivationReason.Context:
             self._show_tray_menu()
-        elif reason in (
-            QSystemTrayIcon.ActivationReason.Trigger,
-            QSystemTrayIcon.ActivationReason.DoubleClick,
-        ):
-            self._restore_from_tray()
+        elif reason == QSystemTrayIcon.ActivationReason.Trigger:
+            self._toggle_window_from_tray()
 
     def _show_tray_menu(self) -> None:
         self._hide_tray_mini()
