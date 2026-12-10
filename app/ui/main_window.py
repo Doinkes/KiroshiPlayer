@@ -3583,7 +3583,8 @@ def _track_source_available(track) -> bool:  # noqa: ANN001
 def _shuffle_in_likes_view_for(page: QWidget) -> bool:
     """Перемешанная из «Звёзд» орбита показана во вкладке «Звёзды»."""
     return bool(
-        getattr(page, "_orbit_shuffle_active", False)
+        not getattr(page, "_likes_shuffle", False)
+        and getattr(page, "_orbit_shuffle_active", False)
         and getattr(page, "_mode", None) == "likes"
         and getattr(page, "_play_context", None) == "likes"
         and getattr(page, "_audio_context", None) == "wave"
@@ -3770,6 +3771,10 @@ class MainPage(QWidget):
         self._broken_paths: set[str] = set()
         self._likes_focused_track_id: int | None = None
         self._disk_focused_track_id: int | None = None
+        self._likes_shuffle = False
+        self._likes_shuffle_pool: list[Track] = []
+        self._likes_shuffle_queue: list[Track] = []
+        self._likes_shuffle_index = -1
         self._local_track = None
         self._local_position = 0
         self._local_duration = 0
@@ -4357,6 +4362,10 @@ class MainPage(QWidget):
         self._broken_paths = set()
         self._likes_focused_track_id = None
         self._disk_focused_track_id = None
+        self._likes_shuffle = False
+        self._likes_shuffle_pool = []
+        self._likes_shuffle_queue = []
+        self._likes_shuffle_index = -1
         self._local_track = None
         self._local_position = 0
         self._local_duration = 0
@@ -5457,6 +5466,10 @@ class MainPage(QWidget):
 
     def _restore_wave_ui(self) -> None:
         self.radio_page.set_ambient_enabled(True)
+        self.radio_page.set_local_repeat_enabled(False)
+        self.radio_page.set_repeat_mode(
+            "track" if self._repeat else "off"
+        )
         self._play_context = "wave"
         track = self._wave_track
         if track is None and self._wave_tracks:
@@ -5495,6 +5508,12 @@ class MainPage(QWidget):
         self._play_context = "likes"
         self._current = track
         self._clear_track_info()
+        self.radio_page.set_local_repeat_enabled(False)
+        self.radio_page.set_repeat_mode(
+            "shuffle"
+            if self._likes_shuffle
+            else ("track" if self._repeat else "off")
+        )
         self._set_track_ui(track)
         self.radio_page.set_duration(duration)
         self.radio_page.set_position(position)
@@ -7838,6 +7857,63 @@ class MainPage(QWidget):
             ordered.append(track)
         return ordered
 
+    def _advance_likes_shuffle(
+        self, forward: bool = True, background: bool = False
+    ) -> None:
+        """Следующий трек в режиме «Перемешать треки» для «Звёзд»."""
+        current = (
+            self._audio_track
+            if background
+            else (self._current or self._likes_track)
+        )
+        queue = self._likes_shuffle_queue
+        if not queue:
+            pool = self._orbit_shuffle_tracks()
+            if not pool and current is not None:
+                pool = [current]
+            if not pool:
+                return
+            self._likes_shuffle_pool = list(pool)
+            queue = list(pool)
+            random.shuffle(queue)
+            self._likes_shuffle_queue = queue
+            self._likes_shuffle_index = -1
+        index = self._find_index(queue, current) if current else -1
+        if forward:
+            index = index + 1 if index >= 0 else 0
+            if index >= len(queue):
+                pool = self._orbit_shuffle_tracks()
+                if pool:
+                    self._likes_shuffle_pool = list(pool)
+                    queue = list(pool)
+                    random.shuffle(queue)
+                    self._likes_shuffle_queue = queue
+                index = 0
+        else:
+            index -= 1
+            if index < 0:
+                self.player.seek(0)
+                return
+        if not queue:
+            return
+        target = queue[index % len(queue)]
+        if (
+            current is not None
+            and len(queue) > 1
+            and int(target.id) == int(current.id)
+        ):
+            step = 1 if forward else -1
+            index = (index + step) % len(queue)
+            target = queue[index]
+        self._likes_shuffle_index = index
+        self.player.stop()
+        self._play_track(
+            target,
+            context="likes",
+            force=True,
+            background=background,
+        )
+
     def _shuffle_likes_in_orbit(self) -> None:
         """Перемешивает все треки «Звёзд» и запускает их в «Орбите»."""
         if self.offline:
@@ -8676,7 +8752,14 @@ class MainPage(QWidget):
                 }[self._disk_repeat_mode]
             )
             return
+        self._likes_shuffle = mode == "shuffle"
         self._repeat = mode == "track"
+        if self._likes_shuffle:
+            self._likes_shuffle_pool = []
+            self._likes_shuffle_queue = []
+            self._likes_shuffle_index = -1
+            self._toast("Перемешивание «Звёзд» включено")
+            return
         self._toast(
             "Повтор трека включён"
             if self._repeat
@@ -8726,18 +8809,23 @@ class MainPage(QWidget):
         mode = self._disk_repeat_mode
         if mode == "off":
             return None
-        tracks = self._disk_folder_tracks(track)
-        if not tracks:
-            return track if mode == "track" else None
         if mode == "track":
             return track
         if mode == "shuffle":
+            # Перемешиваем то, что сейчас открыто: папку в папке,
+            # всю библиотеку в «Обложке»/«Списке» и т.д.
+            pool = list(self.disk_page.playback_tracks)
+            if not pool:
+                pool = list(self.disk_page.tracks)
             candidates = [
                 item
-                for item in tracks
+                for item in pool
                 if int(item.id) != int(track.id)
-            ] or tracks
-            return random.choice(candidates)
+            ] or pool
+            return random.choice(candidates) if candidates else track
+        tracks = self._disk_folder_tracks(track)
+        if not tracks:
+            return None
         index = self._find_index(tracks, track)
         if index < 0:
             return tracks[0]
@@ -9210,11 +9298,16 @@ class MainPage(QWidget):
                 self._play_local_orbit_track(current, force=True)
             return
         if mode == "shuffle":
+            pool = tracks
+            if self._mode == "disk":
+                view_tracks = list(self.disk_page.playback_tracks)
+                if view_tracks:
+                    pool = view_tracks
             candidates = [
                 item
-                for item in tracks
+                for item in pool
                 if int(item.id) != int(current.id)
-            ] or tracks
+            ] or pool
             target = random.choice(candidates)
         elif mode == "folder":
             target = tracks[(index + 1) % len(tracks)]
@@ -9414,12 +9507,6 @@ class MainPage(QWidget):
             # Запуск другого трека не снимает закреплённый «Проводник»:
             # сессия орбиты ждёт возврата, пока её не закроют крестиком.
             self._park_local_orbit()
-        if not background:
-            self.radio_page.set_speed_locked(False)
-            self.radio_page.set_local_repeat_enabled(False)
-            self.radio_page.set_repeat_mode(
-                "track" if self._repeat else "off"
-            )
         if not recover:
             self._recovering = 0
         target = context
@@ -9429,6 +9516,16 @@ class MainPage(QWidget):
             )
         if target is None:
             target = self._play_context
+        if not background:
+            self.radio_page.set_speed_locked(False)
+            self.radio_page.set_local_repeat_enabled(False)
+            if target == "likes" and self._likes_shuffle:
+                repeat_mode = "shuffle"
+            elif self._repeat:
+                repeat_mode = "track"
+            else:
+                repeat_mode = "off"
+            self.radio_page.set_repeat_mode(repeat_mode)
         if background:
             self._audio_context = target
             self._audio_track = track
@@ -10320,6 +10417,9 @@ class MainPage(QWidget):
         if self._orbit_shuffle_active and self._play_context == "wave":
             self._advance_orbit_shuffle(True, background=background)
             return
+        if self._play_context == "likes" and self._likes_shuffle:
+            self._advance_likes_shuffle(True, background=background)
+            return
         if self.offline and self._play_context == "wave":
             self._offline_next(automatic)
             return
@@ -10428,6 +10528,9 @@ class MainPage(QWidget):
             self._current = self._audio_track
         if self._orbit_shuffle_active and self._play_context == "wave":
             self._advance_orbit_shuffle(False, background=background)
+            return
+        if self._play_context == "likes" and self._likes_shuffle:
+            self._advance_likes_shuffle(False, background=background)
             return
         if self._play_context == "local":
             self._local_prev(background=background)

@@ -4988,13 +4988,24 @@ class RadioPage(QWidget):
                 "off": "Повтор выключен",
                 "track": "Повтор трека",
                 "folder": "Повтор папки",
-                "shuffle": "Перемешать папку",
+                "shuffle": (
+                    "Перемешать папку"
+                    if (self._local_repeat or self._active_tab == "disk")
+                    else "Перемешать треки"
+                ),
             }[mode]
         )
 
     def _toggle_repeat(self) -> None:
         if self._local_repeat:
             order = ("off", "track", "folder", "shuffle")
+            try:
+                index = order.index(self._repeat_mode)
+            except ValueError:
+                index = 0
+            mode = order[(index + 1) % len(order)]
+        elif self._active_tab == "likes":
+            order = ("off", "track", "shuffle")
             try:
                 index = order.index(self._repeat_mode)
             except ValueError:
