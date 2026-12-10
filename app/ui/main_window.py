@@ -3564,6 +3564,16 @@ def _local_track_file_exists(track) -> bool:  # noqa: ANN001
         return False
 
 
+def _track_path_key(track) -> str:  # noqa: ANN001
+    raw = getattr(track, "path", None)
+    if raw is None:
+        return ""
+    try:
+        return str(Path(raw)).casefold()
+    except (OSError, TypeError, ValueError):
+        return ""
+
+
 def _is_background_playback_for(page: QWidget) -> bool:
     if getattr(page, "_background_load", False):
         return True
@@ -3739,6 +3749,7 @@ class MainPage(QWidget):
         self._local_orbit_folder: Path | None = None
         self._local_orbit_recursive = False
         self._pending_local_orbit_restore = False
+        self._broken_paths: set[str] = set()
         self._local_track = None
         self._local_position = 0
         self._local_duration = 0
@@ -3911,6 +3922,7 @@ class MainPage(QWidget):
         self.disk_page.scanStarted.connect(
             lambda: self.radio_page.set_disk_ready(False)
         )
+        self.disk_page.scanStarted.connect(self._on_disk_scan_started)
         self.disk_page.libraryReady.connect(
             lambda: self.radio_page.set_disk_ready(True)
         )
@@ -3919,6 +3931,9 @@ class MainPage(QWidget):
         )
         self.disk_page.libraryReady.connect(
             self._restore_saved_disk_track
+        )
+        self.disk_page.libraryReady.connect(
+            self._sync_disk_state_after_scan
         )
         self.disk_page.libraryReady.connect(
             self._prepare_guest_orbit
@@ -4318,6 +4333,7 @@ class MainPage(QWidget):
         self._local_orbit_folder = None
         self._local_orbit_recursive = False
         self._pending_local_orbit_restore = False
+        self._broken_paths = set()
         self._local_track = None
         self._local_position = 0
         self._local_duration = 0
@@ -5148,6 +5164,61 @@ class MainPage(QWidget):
         self._disk_position = position
         if self._mode == "disk":
             self._restore_disk_ui()
+
+    def _on_disk_scan_started(self) -> None:
+        self.radio_page.set_disk_ready(False)
+        # При пересканировании id треков пересчитываются: старый
+        # индикатор воспроизведения мог бы подсветить чужую папку.
+        self.disk_page.set_current(None)
+        self.disk_page.set_play_state(False)
+
+    def _sync_disk_state_after_scan(self) -> None:
+        """Сопоставляет текущие треки с новой библиотекой по путям."""
+        tracks = self.disk_page.tracks
+        mapping = {
+            _track_path_key(track): track
+            for track in tracks
+            if _track_path_key(track)
+        }
+        if self._local_orbit_tracks:
+            self._local_orbit_tracks = [
+                mapping.get(_track_path_key(track), track)
+                for track in self._local_orbit_tracks
+            ]
+        if self._local_track is not None:
+            self._local_track = mapping.get(
+                _track_path_key(self._local_track), self._local_track
+            )
+        if self._disk_track is not None:
+            found = mapping.get(_track_path_key(self._disk_track))
+            if found is None:
+                self._disk_track = None
+            else:
+                self._disk_track = found
+        current = self._current
+        if current is not None and (
+            getattr(current, "is_disk", False)
+            or self._play_context == "disk"
+        ):
+            found = mapping.get(_track_path_key(current))
+            if found is not None:
+                self._current = found
+            elif self._play_context == "disk":
+                # Файл удалён: не оставляем «играющий» индикатор.
+                self.player.stop()
+                self._player_context = None
+                self._current = None
+                self._disk_track = None
+                self.radio_page.set_playing(False)
+                self.play_button.set_mode("play")
+        if self._disk_track is not None:
+            self.disk_page.set_current(int(self._disk_track.id))
+            self.disk_page.set_play_state(
+                self._player_context == "disk" and self.player.is_playing
+            )
+        else:
+            self.disk_page.set_current(None)
+            self.disk_page.set_play_state(False)
 
     def _restore_disk_ui(self) -> None:
         track = self._disk_track
@@ -8711,6 +8782,9 @@ class MainPage(QWidget):
     ) -> None:
         if track is None:
             return
+        broken = getattr(self, "_broken_paths", None)
+        if broken is not None:
+            broken.discard(_track_path_key(track))
         if background:
             self._disk_track = track
             self._disk_position = max(0, int(start_at))
@@ -8834,6 +8908,7 @@ class MainPage(QWidget):
         start_at: int = 0,
     ) -> None:
         tracks = list(tracks)
+        self._broken_paths.clear()
         self._orbit_shuffle_active = False
         current = self._current
         resume = bool(
@@ -8896,6 +8971,9 @@ class MainPage(QWidget):
             self.service.cancel_load()
             self._cancel_load()
         self._local_orbit_active = True
+        broken = getattr(self, "_broken_paths", None)
+        if broken is not None:
+            broken.discard(_track_path_key(track))
         self._local_track = track
         self._local_position = max(0, int(start_at))
         self._local_duration = max(
@@ -11796,6 +11874,16 @@ class MainPage(QWidget):
             else:
                 self._toast_top_error(message)
             return
+        if getattr(track, "is_disk", False) and not self.player.is_streaming:
+            # Локальный файл не открылся (удалён/битый): пропускаем его.
+            self._toast_top_error(message)
+            QTimer.singleShot(
+                0,
+                lambda track=track, background=background: (
+                    self._skip_broken_track(track, background)
+                ),
+            )
+            return
         if self.offline:
             self._toast("Не удалось воспроизвести скачанный трек")
             return
@@ -11826,6 +11914,89 @@ class MainPage(QWidget):
             )
             return
         self._toast_top_error(message)
+
+    def _skip_broken_track(self, track, background: bool) -> None:  # noqa: ANN001
+        key = _track_path_key(track)
+        context = self._player_context
+        if not key or key in self._broken_paths:
+            self._stop_broken_playback(background)
+            return
+        self._broken_paths.add(key)
+        if context == "local":
+            self._skip_broken_local_track(track, background)
+        elif context == "disk":
+            self._skip_broken_disk_track(track, background)
+        else:
+            self._stop_broken_playback(background)
+
+    def _skip_broken_local_track(
+        self, track, background: bool  # noqa: ANN001
+    ) -> None:
+        key = _track_path_key(track)
+        tracks = [
+            item
+            for item in self._local_orbit_tracks
+            if _track_path_key(item) != key
+        ]
+        if not tracks:
+            self.player.stop()
+            self._player_context = None
+            self._stop_local_orbit()
+            self.radio_page.set_playing(False)
+            self.play_button.set_mode("play")
+            return
+        index = min(
+            max(0, int(self._local_orbit_index)), len(tracks) - 1
+        )
+        self._local_orbit_tracks = tracks
+        self._local_orbit_index = index
+        target = tracks[index]
+        if background:
+            self._play_local_orbit_background(target)
+        else:
+            self._play_local_orbit_track(target, force=True)
+
+    def _skip_broken_disk_track(
+        self, track, background: bool  # noqa: ANN001
+    ) -> None:
+        key = _track_path_key(track)
+        tracks = self.disk_page.playback_tracks
+        index = next(
+            (
+                position
+                for position, item in enumerate(tracks)
+                if _track_path_key(item) == key
+            ),
+            -1,
+        )
+        if index < 0:
+            self._stop_broken_playback(background)
+            return
+        wrapped = self._disk_repeat_mode in {"folder", "shuffle"}
+        limit = len(tracks) if wrapped else len(tracks) - 1
+        for step in range(1, max(0, limit) + 1):
+            candidate = tracks[(index + step) % len(tracks)]
+            if _track_path_key(candidate) == key:
+                continue
+            if _local_track_file_exists(candidate):
+                self._play_disk_track(
+                    candidate, force=True, background=background
+                )
+                return
+        self._stop_broken_playback(background)
+
+    def _stop_broken_playback(self, background: bool) -> None:
+        self.player.stop()
+        self._player_context = None
+        if background:
+            return
+        if self._play_context == "disk":
+            self._current = None
+            self._disk_track = None
+            self.disk_page.set_current(None)
+            self.disk_page.set_play_state(False)
+        self.radio_page.set_playing(False)
+        self.play_button.set_mode("play")
 
     def _on_duration(self, duration: int) -> None:
         duration = max(0, int(duration))
