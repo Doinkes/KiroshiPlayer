@@ -9861,7 +9861,9 @@ class MainPage(QWidget):
                 QTimer.singleShot(
                     0,
                     lambda track_id=int(track.id): (
-                        self.likes_page.scroll_to_track(track_id)
+                        self.likes_page.scroll_to_track(
+                            track_id, animated=False
+                        )
                     ),
                 )
             return
@@ -12334,7 +12336,9 @@ class MainPage(QWidget):
             and self._play_context == "likes"
             and self._current is not None
         ):
-            self.likes_page.scroll_to_track(int(self._current.id))
+            self.likes_page.scroll_to_track(
+                int(self._current.id), animated=False
+            )
         if (
             playing
             and self._mode == "disk"
