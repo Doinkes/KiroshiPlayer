@@ -8783,6 +8783,15 @@ class MainPage(QWidget):
             )
             self.radio_page.set_bitrate("")
             self.radio_page.set_format_info("")
+        else:
+            # Возврат из «Проводника»: set_disk_mode(False) уже очистил
+            # строку формата, а трек не перезапускается, поэтому сигнала
+            # о старте воспроизведения не будет — возвращаем её сами.
+            self.radio_page.set_format_info(
+                ""
+                if stream_url
+                else self._format_info_text(Path(track.path), track)
+            )
         self.radio_page.set_speed_locked(bool(stream_url))
         if stream_url:
             self._apply_rate(1.0)
