@@ -3574,6 +3574,12 @@ def _track_path_key(track) -> str:  # noqa: ANN001
         return ""
 
 
+def _track_source_available(track) -> bool:  # noqa: ANN001
+    if str(getattr(track, "stream_url", "") or "").strip():
+        return True
+    return _local_track_file_exists(track)
+
+
 def _is_background_playback_for(page: QWidget) -> bool:
     if getattr(page, "_background_load", False):
         return True
@@ -8785,6 +8791,19 @@ class MainPage(QWidget):
         broken = getattr(self, "_broken_paths", None)
         if broken is not None:
             broken.discard(_track_path_key(track))
+        if not _track_source_available(track):
+            self._toast(
+                "Файл удалён или повреждён — обновите библиотеку «Проводника»"
+            )
+            QTimer.singleShot(
+                0,
+                lambda track=track, background=background: (
+                    self._skip_broken_track(
+                        track, background, context="disk"
+                    )
+                ),
+            )
+            return
         if background:
             self._disk_track = track
             self._disk_position = max(0, int(start_at))
@@ -8986,6 +9005,17 @@ class MainPage(QWidget):
         self._local_orbit_index = self._find_index(
             self._local_orbit_tracks, track
         )
+        if not paused and not _track_source_available(track):
+            self._toast(
+                "Файл удалён или повреждён — обновите библиотеку «Проводника»"
+            )
+            QTimer.singleShot(
+                0,
+                lambda track=track: self._skip_broken_track(
+                    track, False, context="local"
+                ),
+            )
+            return
         self._play_context = "local"
         self._audio_context = "local"
         self._audio_track = track
@@ -9136,6 +9166,17 @@ class MainPage(QWidget):
         self, track, start_at: int = 0
     ) -> None:  # noqa: ANN001
         if track is None:
+            return
+        if not _track_source_available(track):
+            self._toast(
+                "Файл удалён или повреждён — обновите библиотеку «Проводника»"
+            )
+            QTimer.singleShot(
+                0,
+                lambda track=track: self._skip_broken_track(
+                    track, True, context="local"
+                ),
+            )
             return
         self._local_orbit_active = True
         self._local_track = track
@@ -11876,7 +11917,9 @@ class MainPage(QWidget):
             return
         if getattr(track, "is_disk", False) and not self.player.is_streaming:
             # Локальный файл не открылся (удалён/битый): пропускаем его.
-            self._toast_top_error(message)
+            self._toast(
+                "Файл удалён или повреждён — обновите библиотеку «Проводника»"
+            )
             QTimer.singleShot(
                 0,
                 lambda track=track, background=background: (
@@ -11915,9 +11958,15 @@ class MainPage(QWidget):
             return
         self._toast_top_error(message)
 
-    def _skip_broken_track(self, track, background: bool) -> None:  # noqa: ANN001
+    def _skip_broken_track(
+        self,
+        track,  # noqa: ANN001
+        background: bool,
+        context: str | None = None,
+    ) -> None:
         key = _track_path_key(track)
-        context = self._player_context
+        if context is None:
+            context = self._player_context
         if not key or key in self._broken_paths:
             self._stop_broken_playback(background)
             return
