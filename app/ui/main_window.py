@@ -3540,6 +3540,20 @@ def _sync_global_playback_for(page: QWidget) -> None:
         setter(_continuous_playback_for(page))
 
 
+def _audio_context_visible_for(page: QWidget) -> bool:
+    """Звучит трек той вкладки, которая сейчас открыта."""
+    return bool(
+        getattr(page, "_audio_track", None) is not None
+        and getattr(page, "_audio_context", None) is not None
+        and (
+            getattr(page, "_player_context", None) is not None
+            or getattr(page, "_background_load", False)
+        )
+        and getattr(page, "_play_context", None)
+        == getattr(page, "_audio_context", None)
+    )
+
+
 def _is_background_playback_for(page: QWidget) -> bool:
     if getattr(page, "_background_load", False):
         return True
@@ -3552,7 +3566,10 @@ def _is_background_playback_for(page: QWidget) -> bool:
     current = getattr(page, "_current", None)
     if current is None:
         return True
-    return int(current.id) != int(audio_track.id)
+    # Контекст совпадает, значит звучит трек открытой вкладки. Даже если
+    # карточка ещё показывает прошлый трек, это не «фоновое»
+    # воспроизведение: иначе шкала, кнопки и смена треков застынут.
+    return False
 
 
 def _set_global_player_visible(page: QWidget, visible: bool) -> None:
@@ -4517,6 +4534,33 @@ class MainPage(QWidget):
 
     def _visible_owns_audio(self) -> bool:
         return _visible_owns_audio_for(self)
+
+    def _sync_visible_audio_track(self) -> None:
+        """Подтягивает плеер к звучащему треку, если они разошлись.
+
+        Такое случается после «Следующего трека» из трея или системной
+        горячей клавиши: звук уходит вперёд, а обложка, название и шкала
+        остаются от прошлого трека. Возвращаем их к тому, что играет.
+        """
+        track = self._audio_track
+        if track is None:
+            return
+        if self._background_load:
+            # Идёт фоновая загрузка для другой вкладки — не трогаем экран.
+            return
+        if self._play_context in {"disk", "local"}:
+            # У «Проводника» и локальной орбиты свои способы отрисовки.
+            return
+        current = self._current
+        if current is not None and int(current.id) == int(track.id):
+            return
+        self._current = track
+        self._set_track_ui(track)
+        self.radio_page.set_loading(False)
+        self.radio_page.release_loading()
+        self.play_button.set_mode(
+            "pause" if self.player.is_playing else "play"
+        )
 
     def switch_mode(self, mode: str, preserve: bool = False) -> None:
         if mode not in {"wave", "likes", "search", "disk"}:
@@ -8322,6 +8366,8 @@ class MainPage(QWidget):
         )
 
     def _on_track_finished(self) -> None:
+        if _audio_context_visible_for(self):
+            self._sync_visible_audio_track()
         if _is_background_playback_for(self):
             self._background_next(automatic=True)
             return
@@ -9401,6 +9447,20 @@ class MainPage(QWidget):
             self._recovering = 0
             if self._player_context == "wave":
                 self._wave_feedback_started(track)
+            if self._play_context == self._audio_context:
+                # Загрузка считалась фоновой, но открыта именно звучащая
+                # вкладка. Карточка и шкала должны обновиться вместе с
+                # музыкой, иначе трек со временем «залипнет».
+                self._current = track
+                self._set_track_ui(track)
+                self.radio_page.set_loading(False)
+                self.radio_page.release_loading()
+                duration = int(self.player.duration)
+                if duration > 0:
+                    self.seek.setRange(0, duration)
+                    self.seek.setEnabled(True)
+                    self.radio_page.set_duration(duration)
+                self.radio_page.set_position(int(self.player.position))
             return
         self.download_button.setEnabled(True)
         bitrate_text = (
@@ -9745,6 +9805,13 @@ class MainPage(QWidget):
         if self._audio_track is None or self._audio_context is None:
             self._next_track(automatic)
             return
+        if _audio_context_visible_for(self):
+            # Звучит трек открытой вкладки. Нельзя уходить в «фоновый»
+            # режим: иначе обложка, название и шкала останутся от старого
+            # трека, хотя музыка продолжит играть.
+            self._current = self._audio_track
+            self._next_track(automatic)
+            return
         saved_context = self._play_context
         saved_current = self._current
         self._play_context = self._audio_context
@@ -9757,6 +9824,10 @@ class MainPage(QWidget):
 
     def _background_prev(self) -> None:
         if self._audio_track is None or self._audio_context is None:
+            self._prev_track()
+            return
+        if _audio_context_visible_for(self):
+            self._current = self._audio_track
             self._prev_track()
             return
         saved_context = self._play_context
@@ -9813,6 +9884,9 @@ class MainPage(QWidget):
     def _next_track(
         self, automatic: bool, background: bool = False
     ) -> None:
+        if _audio_context_visible_for(self) and self._audio_track is not None:
+            # Карточка могла отстать от звука: листаем от играющего трека.
+            self._current = self._audio_track
         if self._mode == "album" and self._album_tracks and not background:
             # В открытом альбоме «вперёд» всегда листает список альбома,
             # даже если трек пришёл из орбиты.
@@ -9922,6 +9996,8 @@ class MainPage(QWidget):
             self.play_button.set_mode("play")
 
     def _prev_track(self, background: bool = False) -> None:
+        if _audio_context_visible_for(self) and self._audio_track is not None:
+            self._current = self._audio_track
         if self._orbit_shuffle_active and self._play_context == "wave":
             self._advance_orbit_shuffle(False)
             return
@@ -11486,6 +11562,10 @@ class MainPage(QWidget):
     def _on_position(self, position: int) -> None:
         if not self.player.has_source:
             return
+        if _audio_context_visible_for(self):
+            # Карточка трека могла отстать от звука после переключения
+            # из трея/горячей клавиши — синхронизируем до отрисовки.
+            self._sync_visible_audio_track()
         if _is_background_playback_for(self):
             position = max(0, int(position))
             context = self._player_context
@@ -11536,6 +11616,8 @@ class MainPage(QWidget):
 
     def _on_player_failed(self, message: str) -> None:
         logger.warning("Ошибка воспроизведения: %s", message)
+        if _audio_context_visible_for(self):
+            self._sync_visible_audio_track()
         background = _is_background_playback_for(self)
         track = self._audio_track if background else self._current
         if track is None:
@@ -11647,6 +11729,8 @@ class MainPage(QWidget):
         self._apply_position_ui(self.seek.maximum(), position)
 
     def _on_playing_changed(self, playing: bool) -> None:
+        if _audio_context_visible_for(self):
+            self._sync_visible_audio_track()
         if _is_background_playback_for(self):
             _set_global_player_visible(self, False)
             self.save_playback_state()
