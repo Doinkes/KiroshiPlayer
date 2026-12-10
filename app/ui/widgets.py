@@ -3148,7 +3148,9 @@ class TrackList(QListWidget):
     def _apply_scroll_anim(self, value) -> None:  # noqa: ANN001
         self.verticalScrollBar().setValue(int(value))
 
-    def scroll_to_track(self, track_id: int, animated: bool = True) -> None:
+    def scroll_to_track(
+        self, track_id: int, animated: bool | None = True
+    ) -> None:
         item = self._items.get(int(track_id))
         if item is None:
             return
@@ -3158,6 +3160,10 @@ class TrackList(QListWidget):
         rect = self.visualItemRect(item)
         target = bar.value() + rect.center().y() - self.viewport().height() // 2
         target = max(bar.minimum(), min(bar.maximum(), target))
+        if animated is None:
+            # Рядом (одна строка) — плавно, далеко — сразу.
+            row = max(1, int(self._row_height))
+            animated = abs(target - bar.value()) <= row * 1.5
         if (
             self._scroll_anim.state() == QAbstractAnimation.State.Running
             and abs(float(self._scroll_anim.endValue()) - target) < 2
@@ -3563,7 +3569,7 @@ class LazyTileGrid(QWidget):
         self.scroll.verticalScrollBar().setValue(int(value))
 
     def scroll_to_index(
-        self, index: int, animated: bool = True
+        self, index: int, animated: bool | None = True
     ) -> None:
         if not self._items:
             return
@@ -3580,6 +3586,9 @@ class LazyTileGrid(QWidget):
             - max(0, (viewport - self._tile_height) // 2)
         )
         target = max(bar.minimum(), min(bar.maximum(), target))
+        if animated is None:
+            pitch = max(1, self._tile_height + self._gap)
+            animated = abs(target - bar.value()) <= pitch * 1.5
         self._scroll_anim.stop()
         self._wheel_scroller.stop()
         if not animated or abs(target - bar.value()) < 2:

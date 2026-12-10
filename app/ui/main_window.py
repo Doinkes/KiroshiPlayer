@@ -770,7 +770,7 @@ class TrackCoverPage(QWidget):
         ]
 
     def scroll_to_track(
-        self, track_id: int, animated: bool = True
+        self, track_id: int, animated: bool | None = True
     ) -> None:
         ids = [int(track.id) for track in self.tracks]
         try:
@@ -1408,7 +1408,7 @@ class LikesGridPage(QWidget):
                     items[index].key in self._bookmarked_keys
                 )
 
-    def scroll_to_key(self, key: str, animated: bool = True) -> None:
+    def scroll_to_key(self, key: str, animated: bool | None = True) -> None:
         """Прокручивает сетку к плитке альбома или исполнителя."""
         keys = [item.key for item in self._filtered_items()]
         try:
@@ -1618,7 +1618,7 @@ class TrackPage(QWidget):
         return self.root_list.tracks
 
     def scroll_to_track(
-        self, track_id: int, animated: bool = True
+        self, track_id: int, animated: bool | None = True
     ) -> None:
         self._focus_track(int(track_id), animated=animated)
 
@@ -1659,7 +1659,7 @@ class TrackPage(QWidget):
             return
         self._focus_track(track_id, animated=animated)
 
-    def _focus_track(self, track_id: int, animated: bool = True) -> None:
+    def _focus_track(self, track_id: int, animated: bool | None = True) -> None:
         track_id = int(track_id)
         if self._nav_stack:
             kind, _key = self._nav_stack[-1]
@@ -3768,6 +3768,8 @@ class MainPage(QWidget):
         self._local_orbit_recursive = False
         self._pending_local_orbit_restore = False
         self._broken_paths: set[str] = set()
+        self._likes_focused_track_id: int | None = None
+        self._disk_focused_track_id: int | None = None
         self._local_track = None
         self._local_position = 0
         self._local_duration = 0
@@ -4353,6 +4355,8 @@ class MainPage(QWidget):
         self._local_orbit_recursive = False
         self._pending_local_orbit_restore = False
         self._broken_paths = set()
+        self._likes_focused_track_id = None
+        self._disk_focused_track_id = None
         self._local_track = None
         self._local_position = 0
         self._local_duration = 0
@@ -5244,8 +5248,9 @@ class MainPage(QWidget):
             )
             if self._local_orbit_active and self._play_context == "local":
                 self.disk_page.reveal_track(
-                    int(self._disk_track.id), animated=False
+                    int(self._disk_track.id), animated=None
                 )
+                self._disk_focused_track_id = int(self._disk_track.id)
         else:
             self.disk_page.set_current(None)
             self.disk_page.set_play_state(False)
@@ -5304,6 +5309,7 @@ class MainPage(QWidget):
         self.disk_page.reveal_track(
             int(self._current.id), animated=False
         )
+        self._disk_focused_track_id = int(self._current.id)
 
     def _sync_likes_playback_active(self) -> None:
         self.radio_page.set_likes_playback_active(
@@ -5588,7 +5594,8 @@ class MainPage(QWidget):
         self._disk_duration = max(0, int(self._local_duration))
         self.disk_page.set_current(int(track.id))
         self.disk_page.set_play_state(bool(playing))
-        self.disk_page.reveal_track(int(track.id), animated=False)
+        self.disk_page.reveal_track(int(track.id), animated=None)
+        self._disk_focused_track_id = int(track.id)
 
     def _show_local_orbit_on_disk(self) -> None:
         """Показывает закреплённый локальный трек в «Проводнике»."""
@@ -5628,7 +5635,8 @@ class MainPage(QWidget):
         self.radio_page.set_playing(playing)
         self.disk_page.set_current(int(track.id))
         self.disk_page.set_play_state(playing)
-        self.disk_page.reveal_track(int(track.id), animated=False)
+        self.disk_page.reveal_track(int(track.id), animated=None)
+        self._disk_focused_track_id = int(track.id)
         self._apply_position_ui(self._disk_duration, self._disk_position)
         self.radio_page.ensure_player_visible()
         if playing:
@@ -5743,6 +5751,7 @@ class MainPage(QWidget):
         self.likes_page.scroll_to_track(
             int(self._current.id), animated=False
         )
+        self._likes_focused_track_id = int(self._current.id)
 
     def _center_album_track(self) -> None:
         """Центрирует текущий трек в списке альбома, как «Звёзды»."""
@@ -9858,11 +9867,12 @@ class MainPage(QWidget):
                 self.likes_page.list.set_playing(int(track.id))
                 self.likes_page.list.set_play_state(True)
                 self._sync_likes_playback_active()
+                self._likes_focused_track_id = int(track.id)
                 QTimer.singleShot(
                     0,
                     lambda track_id=int(track.id): (
                         self.likes_page.scroll_to_track(
-                            track_id, animated=False
+                            track_id, animated=None
                         )
                     ),
                 )
@@ -12336,16 +12346,24 @@ class MainPage(QWidget):
             and self._play_context == "likes"
             and self._current is not None
         ):
+            track_id = int(self._current.id)
+            animated = self._likes_focused_track_id == track_id
             self.likes_page.scroll_to_track(
-                int(self._current.id), animated=False
+                track_id, animated=True if animated else None
             )
+            self._likes_focused_track_id = track_id
         if (
             playing
             and self._mode == "disk"
-            and self._play_context == "disk"
+            and self._play_context in {"disk", "local"}
             and self._current is not None
         ):
-            self.disk_page.center_track(int(self._current.id))
+            track_id = int(self._current.id)
+            animated = self._disk_focused_track_id == track_id
+            self.disk_page.center_track(
+                track_id, animated=True if animated else None
+            )
+            self._disk_focused_track_id = track_id
         if (
             playing
             and self._mode == "album"

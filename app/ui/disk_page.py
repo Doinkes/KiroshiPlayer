@@ -633,7 +633,7 @@ class DiskGrid(QWidget):
             bar.setValue(int(value))
 
     def scroll_to_index(
-        self, index: int, animated: bool = True
+        self, index: int, animated: bool | None = True
     ) -> None:
         if not self._entries:
             return
@@ -652,6 +652,9 @@ class DiskGrid(QWidget):
             if content is not None:
                 target += self.mapTo(content, QPoint(0, 0)).y()
         target = max(bar.minimum(), min(bar.maximum(), target))
+        if animated is None:
+            pitch = max(1, self._tile_height + TILE_GAP)
+            animated = abs(target - bar.value()) <= pitch * 1.5
         if (
             self._scroll_anim.state() == QAbstractAnimation.State.Running
             and abs(float(self._scroll_anim.endValue()) - target) < 2
@@ -1857,7 +1860,7 @@ class DiskPage(QWidget):
         )
 
     def center_track(
-        self, track_id: int, animated: bool = True
+        self, track_id: int, animated: bool | None = True
     ) -> None:
         track_id = int(track_id)
         widget = self.content_stack.currentWidget()
@@ -1906,7 +1909,7 @@ class DiskPage(QWidget):
             self._schedule_center_current(animated=animated)
 
     def reveal_track(
-        self, track_id: int, animated: bool = True
+        self, track_id: int, animated: bool | None = True
     ) -> None:
         if not self._tracks:
             return
