@@ -3775,6 +3775,12 @@ class MainPage(QWidget):
         self._likes_shuffle_pool: list[Track] = []
         self._likes_shuffle_queue: list[Track] = []
         self._likes_shuffle_index = -1
+        self._disk_shuffle_queue: list = []
+        self._disk_shuffle_index = -1
+        self._disk_shuffle_signature: tuple[str, ...] = ()
+        self._local_shuffle_queue: list = []
+        self._local_shuffle_index = -1
+        self._local_shuffle_signature: tuple[str, ...] = ()
         self._local_track = None
         self._local_position = 0
         self._local_duration = 0
@@ -4366,6 +4372,12 @@ class MainPage(QWidget):
         self._likes_shuffle_pool = []
         self._likes_shuffle_queue = []
         self._likes_shuffle_index = -1
+        self._disk_shuffle_queue = []
+        self._disk_shuffle_index = -1
+        self._disk_shuffle_signature = ()
+        self._local_shuffle_queue = []
+        self._local_shuffle_index = -1
+        self._local_shuffle_signature = ()
         self._local_track = None
         self._local_position = 0
         self._local_duration = 0
@@ -8743,6 +8755,12 @@ class MainPage(QWidget):
                 else "off"
             )
             self._repeat = False
+            self._disk_shuffle_queue = []
+            self._disk_shuffle_index = -1
+            self._disk_shuffle_signature = ()
+            self._local_shuffle_queue = []
+            self._local_shuffle_index = -1
+            self._local_shuffle_signature = ()
             self._toast(
                 {
                     "off": "Повтор выключен",
@@ -8805,6 +8823,62 @@ class MainPage(QWidget):
             if getattr(item, "folder", None) == folder
         ]
 
+    def _disk_shuffle_pool(self) -> list:
+        pool = list(self.disk_page.playback_tracks)
+        if not pool:
+            pool = list(self.disk_page.tracks)
+        return [
+            track
+            for track in pool
+            if _local_track_file_exists(track)
+        ] or pool
+
+    def _advance_disk_shuffle(
+        self, forward: bool = True, background: bool = False
+    ) -> None:
+        pool = self._disk_shuffle_pool()
+        if not pool:
+            return
+        signature = tuple(_track_path_key(track) for track in pool)
+        if (
+            not self._disk_shuffle_queue
+            or signature != self._disk_shuffle_signature
+        ):
+            queue = list(pool)
+            random.shuffle(queue)
+            self._disk_shuffle_queue = queue
+            self._disk_shuffle_signature = signature
+            self._disk_shuffle_index = -1
+        queue = self._disk_shuffle_queue
+        current = self._audio_track if background else self._current
+        index = self._find_index(queue, current) if current else -1
+        if forward:
+            index = index + 1 if index >= 0 else 0
+            if index >= len(queue):
+                queue = list(pool)
+                random.shuffle(queue)
+                self._disk_shuffle_queue = queue
+                index = 0
+        else:
+            index -= 1
+            if index < 0:
+                self.player.seek(0)
+                return
+        target = queue[index % len(queue)]
+        if (
+            current is not None
+            and len(queue) > 1
+            and int(target.id) == int(current.id)
+        ):
+            step = 1 if forward else -1
+            index = (index + step) % len(queue)
+            target = queue[index]
+        self._disk_shuffle_index = index
+        self.player.stop()
+        self._play_disk_track(
+            target, force=True, background=background
+        )
+
     def _disk_repeat_target(self, track):
         mode = self._disk_repeat_mode
         if mode == "off":
@@ -8834,6 +8908,9 @@ class MainPage(QWidget):
     def _disk_repeat_play(self) -> None:
         track = self._current
         if track is None:
+            return
+        if self._disk_repeat_mode == "shuffle":
+            self._advance_disk_shuffle(True)
             return
         target = self._disk_repeat_target(track)
         if target is None:
@@ -9110,6 +9187,9 @@ class MainPage(QWidget):
     ) -> None:
         tracks = list(tracks)
         self._broken_paths.clear()
+        self._local_shuffle_queue = []
+        self._local_shuffle_index = -1
+        self._local_shuffle_signature = ()
         self._orbit_shuffle_active = False
         current = self._current
         resume = bool(
@@ -9270,6 +9350,68 @@ class MainPage(QWidget):
         if sync_disk is not None:
             sync_disk(track, bool(self.player.is_playing))
 
+    def _local_shuffle_pool(self) -> list:
+        pool = list(self._local_orbit_tracks)
+        if self._mode == "disk":
+            view_tracks = list(self.disk_page.playback_tracks)
+            if view_tracks:
+                pool = view_tracks
+        existing = [
+            track for track in pool if _local_track_file_exists(track)
+        ]
+        return existing or pool
+
+    def _advance_local_shuffle(
+        self, forward: bool = True, background: bool = False
+    ) -> None:
+        pool = self._local_shuffle_pool()
+        if not pool:
+            return
+        signature = tuple(_track_path_key(track) for track in pool)
+        if (
+            not self._local_shuffle_queue
+            or signature != self._local_shuffle_signature
+        ):
+            queue = list(pool)
+            random.shuffle(queue)
+            self._local_shuffle_queue = queue
+            self._local_shuffle_signature = signature
+            self._local_shuffle_index = -1
+        queue = self._local_shuffle_queue
+        current = (
+            self._audio_track
+            if background
+            else (self._current or self._local_track)
+        )
+        index = self._find_index(queue, current) if current else -1
+        if forward:
+            index = index + 1 if index >= 0 else 0
+            if index >= len(queue):
+                queue = list(pool)
+                random.shuffle(queue)
+                self._local_shuffle_queue = queue
+                index = 0
+        else:
+            index -= 1
+            if index < 0:
+                self.player.seek(0)
+                return
+        target = queue[index % len(queue)]
+        if (
+            current is not None
+            and len(queue) > 1
+            and int(target.id) == int(current.id)
+        ):
+            step = 1 if forward else -1
+            index = (index + step) % len(queue)
+            target = queue[index]
+        self._local_shuffle_index = index
+        self.player.stop()
+        if background:
+            self._play_local_orbit_background(target)
+        else:
+            self._play_local_orbit_track(target, force=True)
+
     def _local_next(
         self, automatic: bool = False, background: bool = False
     ) -> None:
@@ -9298,18 +9440,9 @@ class MainPage(QWidget):
                 self._play_local_orbit_track(current, force=True)
             return
         if mode == "shuffle":
-            pool = tracks
-            if self._mode == "disk":
-                view_tracks = list(self.disk_page.playback_tracks)
-                if view_tracks:
-                    pool = view_tracks
-            candidates = [
-                item
-                for item in pool
-                if int(item.id) != int(current.id)
-            ] or pool
-            target = random.choice(candidates)
-        elif mode == "folder":
+            self._advance_local_shuffle(True, background=background)
+            return
+        if mode == "folder":
             target = tracks[(index + 1) % len(tracks)]
         elif index < len(tracks) - 1:
             target = tracks[index + 1]
@@ -9330,6 +9463,9 @@ class MainPage(QWidget):
     def _local_prev(self, background: bool = False) -> None:
         tracks = self._local_orbit_tracks
         if not tracks:
+            return
+        if self._disk_repeat_mode == "shuffle":
+            self._advance_local_shuffle(False, background=background)
             return
         current = (
             self._audio_track
@@ -9404,6 +9540,9 @@ class MainPage(QWidget):
         self._local_duration = 0
         self._local_orbit_tracks = []
         self._local_orbit_index = -1
+        self._local_shuffle_queue = []
+        self._local_shuffle_index = -1
+        self._local_shuffle_signature = ()
         self._clear_saved_local_orbit()
         if self._play_context == "local":
             self._play_context = None
@@ -10451,6 +10590,9 @@ class MainPage(QWidget):
             self._play_context == "disk"
             and self._disk_repeat_mode in {"folder", "shuffle"}
         ):
+            if self._disk_repeat_mode == "shuffle":
+                self._advance_disk_shuffle(True, background=background)
+                return
             target = self._disk_repeat_target(current)
             if target is not None:
                 self._play_disk_track(
@@ -10531,6 +10673,12 @@ class MainPage(QWidget):
             return
         if self._play_context == "likes" and self._likes_shuffle:
             self._advance_likes_shuffle(False, background=background)
+            return
+        if (
+            self._play_context == "disk"
+            and self._disk_repeat_mode == "shuffle"
+        ):
+            self._advance_disk_shuffle(False, background=background)
             return
         if self._play_context == "local":
             self._local_prev(background=background)
