@@ -107,7 +107,10 @@ def _configure_opaque_scroll(
 
 
 def _track_key(track: DiskTrack) -> str:
-    return str(track.path)
+    key = str(track.path)
+    if getattr(track, "is_cue_segment", False):
+        key = f"{key}#{int(getattr(track, 'cue_start_ms', 0) or 0)}"
+    return key
 
 
 def _album_key(track: DiskTrack) -> str:
@@ -232,6 +235,17 @@ class DiskTile(QWidget):
             self.play_glyph = RowPlayGlyph(self.cover)
         else:
             self.play_bars = PlayingBars(self.cover)
+        self._cue_badge = QLabel("CUE", self)
+        self._cue_badge.setObjectName("cueBadge")
+        self._cue_badge.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
+        )
+        self._cue_badge.setStyleSheet(
+            "background: rgba(0, 0, 0, 150); color: #FFDB4D;"
+            "border-radius: 4px; padding: 1px 5px;"
+            "font-size: 9px; font-weight: 600;"
+        )
+        self._cue_badge.hide()
 
         self.bookmark_button: RowActionButton | None = None
         if kind in {
@@ -310,6 +324,12 @@ class DiskTile(QWidget):
         self._current = False
         self._playing = False
         self._inside_playing = False
+        self.set_cue(
+            bool(
+                entry.track is not None
+                and getattr(entry.track, "is_cue_segment", False)
+            )
+        )
         self.setObjectName(
             "trackCoverCard" if entry.kind == "track" else "albumCard"
         )
@@ -331,6 +351,12 @@ class DiskTile(QWidget):
         restyle(self)
         restyle(self.title_label)
         self._sync_play_glyph()
+
+    def set_cue(self, cue: bool) -> None:
+        self._cue_badge.setVisible(bool(cue))
+        if cue:
+            self._cue_badge.adjustSize()
+            self._place_cover(False)
 
     def release_cover(self) -> None:
         """Освобождает память обложки у плитки, уехавшей в пул."""
@@ -372,6 +398,12 @@ class DiskTile(QWidget):
                 offset + 6,
             )
             self.bookmark_button.raise_()
+        self._cue_badge.adjustSize()
+        self._cue_badge.move(
+            offset + 7,
+            offset + side - self._cue_badge.height() - 7,
+        )
+        self._cue_badge.raise_()
 
     def _set_active_highlight(self, active: bool) -> None:
         value = "true" if active else "false"
@@ -894,6 +926,12 @@ class DiskGrid(QWidget):
         else:
             card.set_tile_width(self._tile_width)
             card.set_entry(entry)
+        card.set_cue(
+            bool(
+                entry.track is not None
+                and getattr(entry.track, "is_cue_segment", False)
+            )
+        )
         card.set_tile_width(self._tile_width)
         if entry.track_id is not None:
             card.set_current(int(entry.track_id) == self._current_id)
@@ -3282,6 +3320,8 @@ class DiskPage(QWidget):
 
     def _track_entry(self, track: DiskTrack) -> DiskEntry:
         subtitle = track.artists[0].name if track.artists else ""
+        if getattr(track, "is_cue_segment", False):
+            subtitle = f"{subtitle} · CUE" if subtitle else "CUE"
         return DiskEntry(
             kind="track",
             key=_track_key(track),

@@ -34,11 +34,12 @@ AUDIO_SUFFIXES = {
     ".aiff",
 }
 PLAYLIST_SUFFIXES = {".m3u", ".m3u8"}
+CUE_SUFFIXES = {".cue"}
 COVER_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
 _FOLDER_COVER_CACHE: dict[tuple[Path, bool], Path | None] = {}
 DISK_COVER_DIR = CACHE_DIR / "disk_covers"
 DISK_LIBRARY_CACHE = CACHE_DIR / "disk_library.json"
-DISK_LIBRARY_VERSION = 5
+DISK_LIBRARY_VERSION = 6
 _YEAR_PREFIX = re.compile(r"^\d{4}\s*-\s*")
 _TRACK_PREFIX = re.compile(r"^\s*\d{1,3}[.\s-]+")
 _ID_SUFFIX = re.compile(r"\s*\[[^\]]*\]\s*$")
@@ -71,6 +72,11 @@ class DiskTrack:
     available: bool = True
     is_disk: bool = True
     stream_url: str = ""
+    cue_path: Path | None = None
+    cue_start_ms: int = 0
+    cue_end_ms: int = 0
+    cue_file_duration_ms: int = 0
+    cue_markers_ms: tuple[int, ...] = ()
 
     def get_cover_url(self, size: str = "200x200") -> str:
         if self.cover_path is not None:
@@ -82,6 +88,20 @@ class DiskTrack:
         album = self.albums[0].title if self.albums else ""
         seed = f"{artist}|{album}|{self.folder}"
         return generated_cover_url(seed, album or self.title)
+
+    @property
+    def is_cue_segment(self) -> bool:
+        return self.cue_path is not None
+
+    @property
+    def timeline_duration_ms(self) -> int:
+        if self.is_cue_segment:
+            return max(
+                int(self.cue_file_duration_ms),
+                int(self.cue_end_ms),
+                int(self.duration_ms),
+            )
+        return int(self.duration_ms)
 
 
 def _initials(value: str) -> str:
@@ -398,6 +418,242 @@ def _read_playlist(path: Path, root: Path) -> list[DiskTrack]:
     return tracks
 
 
+def _decode_cue(path: Path) -> str:
+    data = path.read_bytes()
+    for encoding in ("utf-8-sig", "cp1251", "shift_jis", "cp932", "latin-1"):
+        try:
+            return data.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return data.decode("utf-8", "replace")
+
+
+def _cue_time_ms(value: str) -> int:
+    parts = value.strip().split(":")
+    try:
+        minutes = int(parts[0])
+        seconds = int(parts[1]) if len(parts) > 1 else 0
+        frames = int(parts[2]) if len(parts) > 2 else 0
+    except (IndexError, TypeError, ValueError):
+        return 0
+    return max(0, (minutes * 60 + seconds) * 1000 + round(frames * 1000 / 75))
+
+
+def _cue_audio_path(cue_path: Path, raw: str) -> Path | None:
+    name = raw.strip().replace("\\", "/")
+    if not name:
+        return None
+    candidate = Path(name)
+    if not candidate.is_absolute():
+        candidate = cue_path.parent / candidate
+    try:
+        if candidate.is_file():
+            return candidate
+    except OSError:
+        pass
+    # Регистр в CUE часто не совпадает с реальным именем файла.
+    wanted = Path(name).name.casefold()
+    try:
+        for entry in cue_path.parent.iterdir():
+            if entry.is_file() and entry.name.casefold() == wanted:
+                return entry
+    except OSError:
+        pass
+    return None
+
+
+def _cue_fallback_audio(cue_path: Path) -> Path | None:
+    try:
+        candidates = [
+            entry
+            for entry in cue_path.parent.iterdir()
+            if entry.is_file() and entry.suffix.lower() in AUDIO_SUFFIXES
+        ]
+    except OSError:
+        return None
+    if not candidates:
+        return None
+    for entry in candidates:
+        if entry.stem.casefold() == cue_path.stem.casefold():
+            return entry
+    return sorted(
+        candidates, key=lambda item: len(str(item))
+    )[0]
+
+
+def _audio_length_ms(path: Path) -> int:
+    try:
+        from mutagen import File as MutagenFile
+
+        audio = MutagenFile(str(path))
+        info = getattr(audio, "info", None)
+        if info is not None:
+            return max(
+                0,
+                int(float(getattr(info, "length", 0) or 0) * 1000),
+            )
+    except Exception:  # noqa: BLE001
+        pass
+    return 0
+
+
+def _read_cue(
+    cue_path: Path, root: Path
+) -> tuple[list[DiskTrack], set[Path]]:
+    """Разбирает CUE-лист в набор виртуальных треков одного файла."""
+    try:
+        text = _decode_cue(cue_path)
+    except OSError:
+        return [], set()
+    album_title = ""
+    album_performer = ""
+    current_file: Path | None = None
+    current: dict | None = None
+    entries: list[dict] = []
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        upper = line.upper()
+        if upper.startswith("FILE "):
+            payload = line[5:].strip()
+            if payload.startswith('"'):
+                end = payload.find('"', 1)
+                name = payload[1:end] if end > 1 else payload[1:]
+            else:
+                name = payload.split()[0] if payload else ""
+            current_file = _cue_audio_path(cue_path, name)
+            current = None
+            continue
+        if upper.startswith("TRACK "):
+            match = re.match(r"TRACK\s+(\d+)", line, re.IGNORECASE)
+            if match is None:
+                continue
+            current = {
+                "file": current_file,
+                "number": int(match.group(1)),
+                "title": "",
+                "performer": "",
+                "start_ms": 0,
+            }
+            entries.append(current)
+            continue
+        if upper.startswith("TITLE "):
+            payload = line[6:].strip().strip('"')
+            if current is not None:
+                current["title"] = payload
+            else:
+                album_title = payload
+            continue
+        if upper.startswith("PERFORMER "):
+            payload = line[10:].strip().strip('"')
+            if current is not None:
+                current["performer"] = payload
+            else:
+                album_performer = payload
+            continue
+        if upper.startswith("INDEX "):
+            match = re.match(
+                r"INDEX\s+(\d+)\s+([0-9:.]+)", line, re.IGNORECASE
+            )
+            if match is not None and current is not None:
+                if int(match.group(1)) == 1:
+                    current["start_ms"] = _cue_time_ms(match.group(2))
+    if not entries:
+        return [], set()
+    fallback = _cue_fallback_audio(cue_path)
+    grouped: dict[Path, list[dict]] = {}
+    for entry in entries:
+        audio = entry.get("file") or fallback
+        if audio is None:
+            continue
+        try:
+            if not audio.is_file():
+                continue
+        except OSError:
+            continue
+        entry["file"] = audio
+        grouped.setdefault(audio, []).append(entry)
+    if not grouped:
+        return [], set()
+    result: list[DiskTrack] = []
+    used_files: set[Path] = set()
+    for audio, items in grouped.items():
+        items.sort(key=lambda item: int(item.get("start_ms") or 0))
+        duration = _audio_length_ms(audio)
+        markers = tuple(
+            sorted(
+                int(item.get("start_ms") or 0)
+                for item in items
+            )
+        )
+        cover = _embedded_cover(audio)
+        if cover is None:
+            cover = _folder_cover(audio.parent)
+        if cover is None and audio.parent != root:
+            try:
+                candidate = audio.parent.parent / "artist.jpg"
+                if candidate.is_file():
+                    cover = candidate
+            except OSError:
+                pass
+        album = (
+            album_title.strip()
+            or clean_name(audio.parent.name)
+            or clean_name(cue_path.stem)
+        )
+        performers = [
+            str(item.get("performer") or "").strip() for item in items
+        ]
+        common_performer = next(
+            (name for name in performers if name), album_performer
+        )
+        if not common_performer:
+            parent_name = audio.parent.name
+            if _YEAR_PREFIX.match(parent_name) or _folder_cover(audio.parent):
+                parent_name = audio.parent.parent.name
+            common_performer = clean_name(parent_name) or (
+                "Неизвестный исполнитель"
+            )
+        for index, item in enumerate(items):
+            start = max(0, int(item.get("start_ms") or 0))
+            end = (
+                int(items[index + 1].get("start_ms") or 0)
+                if index + 1 < len(items)
+                else duration
+            )
+            if end <= start:
+                end = duration
+            length = max(0, end - start)
+            title = str(item.get("title") or "").strip()
+            if not title:
+                title = f"Трек {int(item.get('number') or index + 1):02d}"
+            performer = (
+                str(item.get("performer") or "").strip()
+                or common_performer
+            )
+            result.append(
+                DiskTrack(
+                    id=0,
+                    title=title,
+                    artists=[DiskArtist(performer)],
+                    albums=[DiskAlbum(album)] if album else [],
+                    duration_ms=length,
+                    path=audio,
+                    folder=audio.parent,
+                    track_number=int(item.get("number") or index + 1),
+                    cover_path=cover,
+                    cue_path=cue_path,
+                    cue_start_ms=start,
+                    cue_end_ms=end,
+                    cue_file_duration_ms=duration,
+                    cue_markers_ms=markers,
+                )
+            )
+        used_files.add(audio)
+    return result, used_files
+
+
 def scan_music_folder(
     root: Path,
     progress: Callable[[int, int, str], None] | None = None,
@@ -413,22 +669,44 @@ def scan_music_folder(
         for name in names:
             path = base / name
             suffix = path.suffix.lower()
-            if suffix in AUDIO_SUFFIXES or suffix in PLAYLIST_SUFFIXES:
+            if (
+                suffix in AUDIO_SUFFIXES
+                or suffix in PLAYLIST_SUFFIXES
+                or suffix in CUE_SUFFIXES
+            ):
                 files.append(path)
     files.sort(key=lambda item: str(item).casefold())
+    cue_tracks: dict[Path, list[DiskTrack]] = {}
+    cue_audio: set[Path] = set()
+    for path in files:
+        if path.suffix.lower() not in CUE_SUFFIXES:
+            continue
+        try:
+            parsed, audio_files = _read_cue(path, root)
+        except Exception:  # noqa: BLE001
+            continue
+        if parsed:
+            cue_tracks[path] = parsed
+            cue_audio.update(audio_files)
     tracks: list[DiskTrack] = []
     total = len(files)
     track_id = 1
     for index, path in enumerate(files, start=1):
         if cancelled is not None and cancelled():
             return []
+        suffix = path.suffix.lower()
         try:
-            if path.suffix.lower() in PLAYLIST_SUFFIXES:
+            if suffix in CUE_SUFFIXES:
+                for track in cue_tracks.get(path, []):
+                    track.id = track_id
+                    track_id += 1
+                    tracks.append(track)
+            elif suffix in PLAYLIST_SUFFIXES:
                 for track in _read_playlist(path, root):
                     track.id = track_id
                     track_id += 1
                     tracks.append(track)
-            else:
+            elif path not in cue_audio:
                 tracks.append(_read_track(path, track_id, root))
                 track_id += 1
         except Exception:  # noqa: BLE001
@@ -465,6 +743,15 @@ def save_library_cache(root: Path, tracks: list[DiskTrack]) -> None:
                 "cover_uri": track.cover_uri,
                 "available": bool(track.available),
                 "stream_url": track.stream_url,
+                "cue_path": (
+                    str(track.cue_path)
+                    if track.cue_path is not None
+                    else None
+                ),
+                "cue_start_ms": int(track.cue_start_ms),
+                "cue_end_ms": int(track.cue_end_ms),
+                "cue_file_duration_ms": int(track.cue_file_duration_ms),
+                "cue_markers_ms": list(track.cue_markers_ms),
             }
             for track in tracks
         ],
@@ -543,6 +830,20 @@ def load_library_cache(root: Path) -> list[DiskTrack] | None:
                     cover_uri=str(item.get("cover_uri") or ""),
                     available=bool(item.get("available", True)),
                     stream_url=str(item.get("stream_url") or ""),
+                    cue_path=(
+                        Path(str(item["cue_path"]))
+                        if item.get("cue_path")
+                        else None
+                    ),
+                    cue_start_ms=int(item.get("cue_start_ms") or 0),
+                    cue_end_ms=int(item.get("cue_end_ms") or 0),
+                    cue_file_duration_ms=int(
+                        item.get("cue_file_duration_ms") or 0
+                    ),
+                    cue_markers_ms=tuple(
+                        int(value)
+                        for value in (item.get("cue_markers_ms") or [])
+                    ),
                 )
             )
         except (KeyError, TypeError, ValueError):

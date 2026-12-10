@@ -2845,6 +2845,9 @@ class RadioPage(QWidget):
         self._liked = liked
         self.like_button.set_active(liked)
 
+    def set_seek_markers(self, markers) -> None:  # noqa: ANN001
+        self.seek.set_markers(markers)
+
     def set_position(self, position: int) -> None:
         if self._seeking:
             if QApplication.mouseButtons() & Qt.MouseButton.LeftButton:
@@ -2882,6 +2885,7 @@ class RadioPage(QWidget):
     def _reset_progress(self) -> None:
         self._seeking = False
         self.seek.cancel_drag()
+        self.seek.clear_markers()
         self._position = 0
         self._duration = 0
         self.seek.setRange(0, 0)

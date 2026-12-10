@@ -3592,6 +3592,35 @@ def _shuffle_in_likes_view_for(page: QWidget) -> bool:
     )
 
 
+def _playback_start_at_for(track, start_at: int) -> int:  # noqa: ANN001
+    position = max(0, int(start_at))
+    if getattr(track, "is_cue_segment", False) and position <= 0:
+        position = max(0, int(getattr(track, "cue_start_ms", 0) or 0))
+    return position
+
+
+def _timeline_duration_for(track) -> int:  # noqa: ANN001
+    if getattr(track, "is_cue_segment", False):
+        return max(
+            0,
+            int(getattr(track, "timeline_duration_ms", 0) or 0),
+            int(getattr(track, "duration_ms", 0) or 0),
+        )
+    return max(0, int(getattr(track, "duration_ms", 0) or 0))
+
+
+def _apply_seek_markers_for(page, track) -> None:  # noqa: ANN001
+    markers = (
+        list(getattr(track, "cue_markers_ms", ()) or ())
+        if getattr(track, "is_cue_segment", False)
+        else []
+    )
+    radio = getattr(page, "radio_page", None)
+    setter = getattr(radio, "set_seek_markers", None)
+    if setter is not None:
+        setter(markers)
+
+
 def _is_background_playback_for(page: QWidget) -> bool:
     if getattr(page, "_background_load", False):
         return True
@@ -3769,6 +3798,7 @@ class MainPage(QWidget):
         self._local_orbit_recursive = False
         self._pending_local_orbit_restore = False
         self._broken_paths: set[str] = set()
+        self._cue_segment_done = False
         self._likes_focused_track_id: int | None = None
         self._disk_focused_track_id: int | None = None
         self._likes_shuffle = False
@@ -4366,6 +4396,7 @@ class MainPage(QWidget):
         self._local_orbit_recursive = False
         self._pending_local_orbit_restore = False
         self._broken_paths = set()
+        self._cue_segment_done = False
         self._likes_focused_track_id = None
         self._disk_focused_track_id = None
         self._likes_shuffle = False
@@ -4610,15 +4641,25 @@ class MainPage(QWidget):
             self._load_wave(reset=True)
             return
         saved_path = settings.local_orbit_track_path.casefold()
+        position = settings.local_orbit_position
+        candidates = [
+            track
+            for track in tracks
+            if str(getattr(track, "path", "")).casefold() == saved_path
+        ]
         target = next(
             (
                 track
-                for track in tracks
-                if str(getattr(track, "path", "")).casefold() == saved_path
+                for track in candidates
+                if getattr(track, "is_cue_segment", False)
+                and int(getattr(track, "cue_start_ms", 0) or 0)
+                <= int(position)
+                <= int(getattr(track, "cue_end_ms", 0) or 0)
             ),
             None,
         )
-        position = settings.local_orbit_position
+        if target is None and candidates:
+            target = candidates[0]
         if target is not None and not _local_track_file_exists(target):
             # Файл удалили вне приложения: начинаем папку с живого трека.
             target = None
@@ -4636,7 +4677,7 @@ class MainPage(QWidget):
             self._clear_saved_local_orbit()
             self._load_wave(reset=True)
             return
-        duration = max(0, int(getattr(target, "duration_ms", 0) or 0))
+        duration = _timeline_duration_for(target)
         if duration > 0:
             position = min(position, max(0, duration - 1000))
         self._local_orbit_folder = folder
@@ -5193,23 +5234,34 @@ class MainPage(QWidget):
         if not tracks:
             return
         saved_path = Path(saved)
+        saved_position = max(0, int(self.settings.disk_position))
+        candidates = [
+            item
+            for item in tracks
+            if Path(getattr(item, "path", "")) == saved_path
+        ]
         track = next(
             (
                 item
-                for item in tracks
-                if Path(getattr(item, "path", "")) == saved_path
+                for item in candidates
+                if getattr(item, "is_cue_segment", False)
+                and int(getattr(item, "cue_start_ms", 0) or 0)
+                <= saved_position
+                <= int(getattr(item, "cue_end_ms", 0) or 0)
             ),
             None,
         )
+        if track is None and candidates:
+            track = candidates[0]
         if track is None:
             self.settings.disk_track_path = ""
             self.settings.disk_position = 0
             self.settings.disk_saved_at = 0
             return
         self._disk_track = track
-        duration = int(getattr(track, "duration_ms", 0) or 0)
+        duration = _timeline_duration_for(track)
         self._disk_duration = duration
-        position = max(0, int(self.settings.disk_position))
+        position = saved_position
         if duration > 0:
             position = min(position, duration)
         self._disk_position = position
@@ -5280,9 +5332,7 @@ class MainPage(QWidget):
         track = self._disk_track
         if track is None:
             return
-        duration = self._disk_duration or int(
-            getattr(track, "duration_ms", 0) or 0
-        )
+        duration = self._disk_duration or _timeline_duration_for(track)
         position = self._disk_position
         if duration > 0:
             position = max(0, min(position, duration))
@@ -5298,6 +5348,7 @@ class MainPage(QWidget):
         )
         self.radio_page.set_track(track, False)
         self.radio_page.set_track_downloaded(False)
+        _apply_seek_markers_for(self, track)
         stream_url = str(getattr(track, "stream_url", "") or "")
         self._pending_bitrate_text = (
             "Интернет-радио"
@@ -5643,6 +5694,7 @@ class MainPage(QWidget):
         self.radio_page.set_repeat_mode(self._disk_repeat_mode)
         self.radio_page.set_track(track, False)
         self.radio_page.set_track_downloaded(False)
+        _apply_seek_markers_for(self, track)
         self.radio_page.set_local_bookmarked(
             self.disk_page.track_bookmarked(track)
         )
@@ -9038,6 +9090,30 @@ class MainPage(QWidget):
             return self.service.downloaded_playback_source
         return self.service.playback_source
 
+    def _playback_start_at(self, track, start_at: int) -> int:  # noqa: ANN001
+        return _playback_start_at_for(track, start_at)
+
+    @staticmethod
+    def _timeline_duration(track) -> int:  # noqa: ANN001
+        return _timeline_duration_for(track)
+
+    def _apply_seek_markers(self, track) -> None:  # noqa: ANN001
+        _apply_seek_markers_for(self, track)
+
+    def _maybe_finish_cue_segment(self, position: int) -> None:
+        if self._cue_segment_done:
+            return
+        context = self._player_context
+        if context not in {"disk", "local"}:
+            return
+        track = self._audio_track
+        if track is None or not getattr(track, "is_cue_segment", False):
+            return
+        end = max(0, int(getattr(track, "cue_end_ms", 0) or 0))
+        if end > 0 and int(position) >= end - 20:
+            self._cue_segment_done = True
+            QTimer.singleShot(0, self._on_track_finished)
+
     def _play_disk_track(
         self,
         track,
@@ -9063,12 +9139,12 @@ class MainPage(QWidget):
                 ),
             )
             return
+        start_position = _playback_start_at_for(track, start_at)
         if background:
             self._disk_track = track
-            self._disk_position = max(0, int(start_at))
-            self._disk_duration = max(
-                0, int(getattr(track, "duration_ms", 0) or 0)
-            )
+            self._disk_position = start_position
+            self._disk_duration = _timeline_duration_for(track)
+            self._cue_segment_done = False
             if self._loading_track_id is not None:
                 self.service.cancel_load()
                 self._cancel_load()
@@ -9080,9 +9156,11 @@ class MainPage(QWidget):
             stream_url = str(getattr(track, "stream_url", "") or "")
             self._switching = True
             if stream_url:
-                self.player.play_url(stream_url, start_at)
+                self.player.play_url(stream_url, start_position)
             else:
-                self.player.play_file(Path(track.path), start_at)
+                self.player.play_file(
+                    Path(track.path), start_position
+                )
             self._switching = False
             return
         if self._local_orbit_active and self._play_context == "local":
@@ -9105,10 +9183,9 @@ class MainPage(QWidget):
             self.player.toggle()
             return
         self._disk_track = track
-        self._disk_position = max(0, int(start_at))
-        self._disk_duration = max(
-            0, int(getattr(track, "duration_ms", 0) or 0)
-        )
+        self._disk_position = start_position
+        self._disk_duration = _timeline_duration_for(track)
+        self._cue_segment_done = False
         if self._disk_duration > 0:
             self._disk_position = min(
                 self._disk_position, self._disk_duration
@@ -9133,6 +9210,7 @@ class MainPage(QWidget):
         # длительность и позиция от BASS будут затёрты нулями.
         self.radio_page.set_track(track, False)
         self.radio_page.set_track_downloaded(False)
+        _apply_seek_markers_for(self, track)
         stream_url = str(getattr(track, "stream_url", "") or "")
         self._pending_bitrate_text = (
             "Интернет-радио"
@@ -9156,9 +9234,9 @@ class MainPage(QWidget):
         self.disk_page.set_play_state(True)
         self._switching = True
         if stream_url:
-            self.player.play_url(stream_url, start_at)
+            self.player.play_url(stream_url, start_position)
         else:
-            self.player.play_file(Path(track.path), start_at)
+            self.player.play_file(Path(track.path), start_position)
         self._switching = False
 
     def _play_current_folder_in_orbit(self, recursive: bool) -> None:
@@ -9256,10 +9334,9 @@ class MainPage(QWidget):
         if broken is not None:
             broken.discard(_track_path_key(track))
         self._local_track = track
-        self._local_position = max(0, int(start_at))
-        self._local_duration = max(
-            0, int(getattr(track, "duration_ms", 0) or 0)
-        )
+        self._local_position = _playback_start_at_for(track, start_at)
+        self._local_duration = _timeline_duration_for(track)
+        self._cue_segment_done = False
         if self._local_duration > 0:
             self._local_position = min(
                 self._local_position, self._local_duration
@@ -9290,6 +9367,7 @@ class MainPage(QWidget):
         self.radio_page.release_loading()
         self.radio_page.set_track(track, False)
         self.radio_page.set_track_downloaded(False)
+        _apply_seek_markers_for(self, track)
         self.radio_page.set_local_bookmarked(
             self.disk_page.track_bookmarked(track)
         )
@@ -9506,10 +9584,9 @@ class MainPage(QWidget):
             return
         self._local_orbit_active = True
         self._local_track = track
-        self._local_position = max(0, int(start_at))
-        self._local_duration = max(
-            0, int(getattr(track, "duration_ms", 0) or 0)
-        )
+        self._local_position = _playback_start_at_for(track, start_at)
+        self._local_duration = _timeline_duration_for(track)
+        self._cue_segment_done = False
         self._local_orbit_index = self._find_index(
             self._local_orbit_tracks, track
         )
@@ -9521,9 +9598,11 @@ class MainPage(QWidget):
         stream_url = str(getattr(track, "stream_url", "") or "")
         self._switching = True
         if stream_url:
-            self.player.play_url(stream_url, start_at)
+            self.player.play_url(stream_url, self._local_position)
         else:
-            self.player.play_file(Path(track.path), start_at)
+            self.player.play_file(
+                Path(track.path), self._local_position
+            )
         self._switching = False
 
     def _stop_local_orbit(self) -> None:
@@ -9589,12 +9668,18 @@ class MainPage(QWidget):
             duration = int(self.player.duration or 0)
             if duration > 0:
                 self._local_duration = duration
+        self._local_duration = max(
+            self._local_duration, _timeline_duration_for(track)
+        ) if getattr(track, "is_cue_segment", False) else (
+            self._local_duration or _timeline_duration_for(track)
+        )
         self._play_context = "local"
         self._current = track
         self.radio_page.set_local_orbit(True)
         self.radio_page.set_local_repeat_enabled(True)
         self.radio_page.set_repeat_mode(self._disk_repeat_mode)
         self.radio_page.set_track(track, False)
+        _apply_seek_markers_for(self, track)
         self.radio_page.set_local_bookmarked(
             self.disk_page.track_bookmarked(track)
         )
@@ -9768,6 +9853,7 @@ class MainPage(QWidget):
         self.radio_page.set_track(
             track, self._is_liked(int(track.id)), cover
         )
+        _apply_seek_markers_for(self, None)
         self.radio_page.set_track_downloaded(
             int(track.id) in self._downloaded_ids
         )
@@ -12248,6 +12334,7 @@ class MainPage(QWidget):
     def _on_position(self, position: int) -> None:
         if not self.player.has_source:
             return
+        self._maybe_finish_cue_segment(int(position))
         if _audio_context_visible_for(self):
             # Карточка трека могла отстать от звука после переключения
             # из трея/горячей клавиши — синхронизируем до отрисовки.
@@ -12453,6 +12540,9 @@ class MainPage(QWidget):
             context = self._player_context
             if duration <= 0:
                 return
+            track = self._audio_track
+            if track is not None and getattr(track, "is_cue_segment", False):
+                duration = _timeline_duration_for(track)
             if context == "wave":
                 self._wave_duration = duration
             elif context == "likes":
@@ -12469,6 +12559,12 @@ class MainPage(QWidget):
             and self._player_context != self._play_context
         ):
             return
+        if (
+            self._play_context in {"disk", "local"}
+            and self._current is not None
+            and getattr(self._current, "is_cue_segment", False)
+        ):
+            duration = _timeline_duration_for(self._current)
         if duration <= 0 and (
             not self.player.has_source or self.seek.maximum() > 0
         ):

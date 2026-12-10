@@ -322,7 +322,18 @@ class SeekSlider(QSlider):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(Qt.Orientation.Horizontal, parent)
         self._dragging = False
+        self._markers: list[int] = []
         self.setMouseTracking(True)
+
+    def set_markers(self, values) -> None:  # noqa: ANN001
+        markers = sorted({int(value) for value in (values or [])})
+        if markers == self._markers:
+            return
+        self._markers = markers
+        self.update()
+
+    def clear_markers(self) -> None:
+        self.set_markers([])
 
     def _value_at(self, position: QPointF) -> int:
         half = self.HANDLE / 2
@@ -372,6 +383,26 @@ class SeekSlider(QSlider):
                     radius,
                     radius,
                 )
+            if self._markers:
+                marker_color = (
+                    QColor("#6B5A12") if light else QColor("#8C7A2E")
+                )
+                painter.setBrush(marker_color)
+                for marker in self._markers:
+                    if marker <= self.minimum() or marker >= self.maximum():
+                        continue
+                    ratio_marker = (
+                        (marker - self.minimum()) / span if span > 0 else 0.0
+                    )
+                    marker_x = half + ratio_marker * length
+                    painter.drawRect(
+                        QRectF(
+                            marker_x - 0.75,
+                            center_y - 5.0,
+                            1.5,
+                            10.0,
+                        )
+                    )
             painter.setBrush(knob)
             painter.drawEllipse(QPointF(pos, center_y), half, half)
         else:
