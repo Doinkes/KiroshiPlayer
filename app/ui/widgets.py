@@ -387,11 +387,11 @@ class SeekSlider(QSlider):
                 marker_color = (
                     QColor("#C98000") if light else QColor("#FFD84A")
                 )
+                played_marker_color = QColor("#2A2A2A")
                 painter.save()
                 painter.setRenderHint(
                     QPainter.RenderHint.Antialiasing, False
                 )
-                painter.setBrush(marker_color)
                 for marker in self._markers:
                     if marker <= self.minimum() or marker >= self.maximum():
                         continue
@@ -399,12 +399,17 @@ class SeekSlider(QSlider):
                         (marker - self.minimum()) / span if span > 0 else 0.0
                     )
                     marker_x = round(half + ratio_marker * length)
+                    painter.setBrush(
+                        played_marker_color
+                        if marker_x <= pos
+                        else marker_color
+                    )
                     painter.drawRect(
                         QRectF(
-                            marker_x - 1.75,
-                            center_y - 6.0,
-                            3.5,
-                            12.0,
+                            marker_x - 1.25,
+                            center_y - 4.0,
+                            2.5,
+                            8.0,
                         )
                     )
                 painter.restore()
