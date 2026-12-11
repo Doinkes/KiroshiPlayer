@@ -2501,6 +2501,17 @@ class DiskPage(QWidget):
 
     def _current_tracks(self) -> list[DiskTrack]:
         if not self._nav_stack:
+            if (
+                self._settings.disk_bookmarks_only
+                and self.content_stack.currentWidget() is self.bookmarks_view
+            ):
+                # В режиме закладок порядок воспроизведения должен совпадать
+                # с порядком плиток на экране, а не с порядком файлов в папках.
+                return [
+                    entry.track
+                    for entry in self.bookmarks_view.entries
+                    if entry.kind == "track" and entry.track is not None
+                ]
             return self._filtered_tracks()
         top = self._nav_stack[-1]
         if top[0] == "search":
