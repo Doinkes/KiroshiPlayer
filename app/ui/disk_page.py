@@ -3101,6 +3101,94 @@ class DiskPage(QWidget):
             )
         return " · ".join(parts)
 
+    @staticmethod
+    def _bookmark_entry_artist(entry: DiskEntry) -> str:
+        track = entry.track
+        if track is None and entry.tracks:
+            track = entry.tracks[0]
+        artists = getattr(track, "artists", None) or []
+        if artists:
+            return str(getattr(artists[0], "name", "") or "").casefold()
+        return ""
+
+    def _sort_bookmark_entries(
+        self,
+        track_entries: list[DiskEntry],
+        album_entries: list[DiskEntry],
+        artist_entries: list[DiskEntry],
+        folder_entries: list[DiskEntry],
+    ) -> None:
+        mode = self._settings.disk_bookmark_sort
+        if mode == "artist":
+            track_entries.sort(
+                key=lambda entry: (
+                    self._bookmark_entry_artist(entry),
+                    entry.title.casefold(),
+                    entry.subtitle.casefold(),
+                )
+            )
+            album_entries.sort(
+                key=lambda entry: (
+                    self._bookmark_entry_artist(entry),
+                    entry.title.casefold(),
+                )
+            )
+            artist_entries.sort(key=lambda entry: entry.title.casefold())
+            folder_entries.sort(key=lambda entry: entry.title.casefold())
+            return
+        if mode == "added":
+            added = self._settings.disk_bookmark_added
+
+            def added_key(kind: str):
+                stamps = added.get(kind, {})
+
+                def key(entry: DiskEntry) -> tuple[float, str, str]:
+                    return (
+                        -float(stamps.get(entry.key, 0.0)),
+                        entry.title.casefold(),
+                        entry.subtitle.casefold(),
+                    )
+
+                return key
+
+            track_entries.sort(key=added_key("tracks"))
+            album_entries.sort(key=added_key("albums"))
+            artist_entries.sort(key=added_key("artists"))
+            folder_entries.sort(key=added_key("albums"))
+            return
+        track_entries.sort(
+            key=lambda entry: (
+                entry.title.casefold(),
+                entry.subtitle.casefold(),
+            )
+        )
+        album_entries.sort(key=lambda entry: entry.title.casefold())
+        folder_entries.sort(key=lambda entry: entry.title.casefold())
+        artist_entries.sort(key=lambda entry: entry.title.casefold())
+
+    def _set_bookmark_sort(self, mode: str) -> None:
+        if mode not in {"alpha", "artist", "added"}:
+            return
+        if self._settings.disk_bookmark_sort == mode:
+            return
+        self._settings.disk_bookmark_sort = mode
+        if not (
+            self._settings.disk_bookmarks_only
+            and not self._nav_stack
+            and self.content_stack.currentWidget() is self.bookmarks_view
+        ):
+            return
+        current = self._current_id
+        self._freeze_view_build()
+        self._render_bookmarks_root()
+        if current is not None:
+            self._schedule_center_current(animated=False)
+            QTimer.singleShot(
+                100, self._release_view_freeze_when_ready
+            )
+        else:
+            self._release_view_freeze_when_ready()
+
     def _render_bookmarks_root(self) -> None:
         """Все закладки, сгруппированные по категориям."""
         root = self._settings.disk_music_dir
@@ -3174,15 +3262,12 @@ class DiskPage(QWidget):
             for track in self._tracks
             if _track_key(track) in tracks_set
         ]
-        track_entries.sort(
-            key=lambda entry: (
-                entry.title.casefold(),
-                entry.subtitle.casefold(),
-            )
+        self._sort_bookmark_entries(
+            track_entries,
+            album_entries,
+            artist_entries,
+            folder_entries,
         )
-        album_entries.sort(key=lambda entry: entry.title.casefold())
-        folder_entries.sort(key=lambda entry: entry.title.casefold())
-        artist_entries.sort(key=lambda entry: entry.title.casefold())
         sections = [
             ("Треки", track_entries),
             ("Альбомы", album_entries),
@@ -3930,6 +4015,22 @@ class DiskPage(QWidget):
         only_bookmarks.triggered.connect(
             self._toggle_bookmarks_filter
         )
+        sort_menu = make_popup_menu(menu)
+        sort_menu.setTitle("Сортировка закладок")
+        for value, label in (
+            ("alpha", "По алфавиту"),
+            ("artist", "По исполнителю"),
+            ("added", "По дате добавления"),
+        ):
+            action = sort_menu.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(self._settings.disk_bookmark_sort == value)
+            action.triggered.connect(
+                lambda _checked=False, mode=value: self._set_bookmark_sort(
+                    mode
+                )
+            )
+        menu.addMenu(sort_menu)
         clear = menu.addAction("Удалить все закладки")
         clear.setEnabled(bool(tracks_set or albums_set or artists_set))
         clear.triggered.connect(

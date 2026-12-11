@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import platform
+import time
 from pathlib import Path
 from typing import Any
 
@@ -138,6 +139,12 @@ class Settings:
         "disk_tiles_in_groups": False,
         "disk_tile_size": 220,
         "disk_bookmarks": empty_string_bookmarks(),
+        "disk_bookmark_added": {
+            "tracks": {},
+            "albums": {},
+            "artists": {},
+        },
+        "disk_bookmark_sort": "alpha",
         "disk_bookmarks_only": False,
         "audio_device": "",
         "audio_tempo_engine": "auto",
@@ -226,6 +233,7 @@ class Settings:
         "delete_unliked_downloads",
         "disk_music_dir",
         "disk_bookmarks",
+        "disk_bookmark_added",
         "disk_bookmarks_only",
     }
 
@@ -799,7 +807,76 @@ class Settings:
 
     @disk_bookmarks.setter
     def disk_bookmarks(self, value: Any) -> None:
-        self.set("disk_bookmarks", normalize_string_bookmarks(value))
+        normalized = normalize_string_bookmarks(value)
+        previous = normalize_string_bookmarks(self._data.get("disk_bookmarks"))
+        added = self.disk_bookmark_added
+        changed = False
+        now = time.time()
+        for kind in ("tracks", "albums", "artists"):
+            old_keys = set(previous[kind])
+            new_keys = set(normalized[kind])
+            for key in new_keys - old_keys:
+                if key not in added[kind]:
+                    added[kind][key] = now
+                    changed = True
+            for key in old_keys - new_keys:
+                if added[kind].pop(key, None) is not None:
+                    changed = True
+        if not changed and self._data.get("disk_bookmarks") == normalized:
+            return
+        self._data["disk_bookmarks"] = normalized
+        if changed:
+            self._data["disk_bookmark_added"] = added
+        self.save()
+
+    @property
+    def disk_bookmark_added(self) -> dict[str, dict[str, float]]:
+        raw = self._data.get("disk_bookmark_added")
+        result: dict[str, dict[str, float]] = {
+            "tracks": {},
+            "albums": {},
+            "artists": {},
+        }
+        if not isinstance(raw, dict):
+            return result
+        for kind in result:
+            values = raw.get(kind)
+            if not isinstance(values, dict):
+                continue
+            for key, value in values.items():
+                try:
+                    result[kind][str(key)] = float(value)
+                except (TypeError, ValueError):
+                    continue
+        return result
+
+    @disk_bookmark_added.setter
+    def disk_bookmark_added(self, value: Any) -> None:
+        raw = value if isinstance(value, dict) else {}
+        normalized: dict[str, dict[str, float]] = {}
+        for kind in ("tracks", "albums", "artists"):
+            values = raw.get(kind)
+            items: dict[str, float] = {}
+            if isinstance(values, dict):
+                for key, stamp in values.items():
+                    try:
+                        items[str(key)] = float(stamp)
+                    except (TypeError, ValueError):
+                        continue
+            normalized[kind] = items
+        self.set("disk_bookmark_added", normalized)
+
+    @property
+    def disk_bookmark_sort(self) -> str:
+        value = str(self._data.get("disk_bookmark_sort") or "alpha")
+        return value if value in {"alpha", "artist", "added"} else "alpha"
+
+    @disk_bookmark_sort.setter
+    def disk_bookmark_sort(self, value: str) -> None:
+        value = str(value)
+        if value not in {"alpha", "artist", "added"}:
+            value = "alpha"
+        self.set("disk_bookmark_sort", value)
 
     @property
     def disk_bookmarks_only(self) -> bool:
