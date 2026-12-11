@@ -94,6 +94,14 @@ class DiskTrack:
         return self.cue_path is not None
 
     @property
+    def bookmark_key(self) -> str:
+        """Ключ закладки: путь, а для CUE-сегмента ещё и начало."""
+        key = str(self.path)
+        if self.is_cue_segment:
+            key = f"{key}#{int(self.cue_start_ms or 0)}"
+        return key
+
+    @property
     def timeline_duration_ms(self) -> int:
         if self.is_cue_segment:
             return max(

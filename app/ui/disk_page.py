@@ -108,10 +108,7 @@ def _configure_opaque_scroll(
 
 
 def _track_key(track: DiskTrack) -> str:
-    key = str(track.path)
-    if getattr(track, "is_cue_segment", False):
-        key = f"{key}#{int(getattr(track, 'cue_start_ms', 0) or 0)}"
-    return key
+    return track.bookmark_key
 
 
 def _album_key(track: DiskTrack) -> str:

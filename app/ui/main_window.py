@@ -3822,6 +3822,7 @@ class MainPage(QWidget):
         self._disk_track: Track | None = None
         self._disk_position = 0
         self._disk_duration = 0
+        self._disk_track_index = -1
         self._local_orbit_tracks: list = []
         self._local_orbit_index = -1
         self._local_orbit_active = False
@@ -4430,6 +4431,7 @@ class MainPage(QWidget):
         self._cue_segment_done = False
         self._likes_focused_track_id = None
         self._disk_focused_track_id = None
+        self._disk_track_index = -1
         self._likes_shuffle = False
         self._likes_shuffle_pool = []
         self._likes_shuffle_queue = []
@@ -5350,6 +5352,7 @@ class MainPage(QWidget):
             self.disk_page.set_play_state(
                 self._player_context == "disk" and self.player.is_playing
             )
+            self._remember_disk_track_index(self._disk_track)
             if self._local_orbit_active and self._play_context == "local":
                 self.disk_page.reveal_track(
                     int(self._disk_track.id), animated=None
@@ -5369,6 +5372,7 @@ class MainPage(QWidget):
             position = max(0, min(position, duration))
         self._play_context = "disk"
         self._current = track
+        self._remember_disk_track_index(track)
         self.radio_page.set_local_repeat_enabled(True)
         self.radio_page.set_disk_track_active(True)
         self.radio_page.set_repeat_mode(self._disk_repeat_mode)
@@ -6588,7 +6592,12 @@ class MainPage(QWidget):
         star_keys: set[tuple[str, str]] = set()
         if entry.kind == "track" and entry.track is not None:
             path = str(entry.track.path)
-            disk_keys.add(("tracks", path))
+            disk_keys.add(
+                (
+                    "tracks",
+                    getattr(entry.track, "bookmark_key", path),
+                )
+            )
             try:
                 track_id = int(self.service.track_id_for_path(entry.track.path))
             except (TypeError, ValueError):
@@ -9157,6 +9166,15 @@ class MainPage(QWidget):
             self._cue_segment_done = True
             QTimer.singleShot(0, self._on_track_finished)
 
+    def _remember_disk_track_index(self, track=None) -> None:  # noqa: ANN001
+        if track is None:
+            track = self._disk_track or self._current
+        if track is None:
+            self._disk_track_index = -1
+            return
+        tracks = self.disk_page.playback_tracks
+        self._disk_track_index = self._find_index(tracks, track)
+
     def _play_disk_track(
         self,
         track,
@@ -9188,6 +9206,7 @@ class MainPage(QWidget):
             self._disk_position = start_position
             self._disk_duration = _timeline_duration_for(track)
             self._cue_segment_done = False
+            self._remember_disk_track_index(track)
             if self._loading_track_id is not None:
                 self.service.cancel_load()
                 self._cancel_load()
@@ -9242,6 +9261,7 @@ class MainPage(QWidget):
         self._audio_track = track
         self._background_load = False
         self._current = track
+        self._remember_disk_track_index(track)
         self._loading_track_id = None
         self.player_title.setText(track_title(track))
         self.player_meta.setText(track_meta(track))
@@ -10760,6 +10780,23 @@ class MainPage(QWidget):
 
         tracks = self._tracks_for_context()
         index = self._find_index(tracks, current)
+
+        if (
+            index < 0
+            and self._play_context == "disk"
+            and tracks
+            and 0 <= self._disk_track_index < len(tracks)
+        ):
+            # Текущий трек убрали из видимого списка (например, сняли
+            # закладку в режиме «Закладки»). Играем трек, который встал
+            # на его место, а не останавливаемся.
+            target = tracks[self._disk_track_index]
+            if current is None or int(target.id) != int(current.id):
+                self.player.stop()
+                self._play_track(
+                    target, context="disk", background=background
+                )
+                return
 
         # В альбоме «вперёд» с последнего трека возвращает к первому,
         # а альбом из одного трека повторяет его с начала.
