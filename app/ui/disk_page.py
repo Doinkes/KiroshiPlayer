@@ -1282,6 +1282,19 @@ class DiskBookmarksView(QWidget):
         self._content_layout.addStretch(1)
         self._wheel_scroller = SmoothWheelScroller(self.scroll, 96)
         layout.addWidget(self.scroll, 1)
+        self._saved_scroll = 0
+        self._at_bottom = False
+        self._restoring_scroll = False
+        self._scroll_restore_left = 0
+        self._scroll_anchor: tuple[str, str, int] | None = None
+        self._scroll_restore_timer = QTimer(self)
+        self._scroll_restore_timer.setSingleShot(True)
+        self._scroll_restore_timer.timeout.connect(
+            self._step_scroll_restore
+        )
+        self.scroll.verticalScrollBar().valueChanged.connect(
+            self._on_scroll_changed
+        )
 
     @property
     def entries(self) -> list[DiskEntry]:
@@ -1308,8 +1321,28 @@ class DiskBookmarksView(QWidget):
             section._reflow()
 
     def set_sections(
-        self, sections: list[tuple[str, list[DiskEntry]]]
+        self,
+        sections: list[tuple[str, list[DiskEntry]]],
+        *,
+        preserve_scroll: bool = False,
     ) -> None:
+        if preserve_scroll:
+            bar = self.scroll.verticalScrollBar()
+            if not self._restoring_scroll:
+                self._saved_scroll = max(0, int(bar.value()))
+                self._at_bottom = (
+                    bar.maximum() > 0
+                    and int(bar.value()) >= bar.maximum() - 2
+                )
+                self._scroll_anchor = self._capture_scroll_anchor()
+            self._restoring_scroll = True
+        else:
+            self._scroll_restore_timer.stop()
+            self._scroll_restore_left = 0
+            self._saved_scroll = 0
+            self._at_bottom = False
+            self._scroll_anchor = None
+            self._restoring_scroll = False
         for section in self._sections:
             # Убираем старую секцию из раскладки и прячем до удаления.
             # setParent(None) делал её отдельным окном: при быстрой
@@ -1336,7 +1369,6 @@ class DiskBookmarksView(QWidget):
                 self._content_layout.count() - 1, section
             )
             self._sections.append(section)
-        self.scroll.verticalScrollBar().setValue(0)
         for section in self._sections:
             section._reflow()
             # Плитки пересоздаются вместе с фильтром закладок, поэтому
@@ -1344,6 +1376,73 @@ class DiskBookmarksView(QWidget):
             section.set_current(self._current_id)
             section.set_playing(self._playing)
         self.content.updateGeometry()
+        self._content_layout.activate()
+        if preserve_scroll:
+            self._restore_scroll()
+            # Раскладка секций и сеток доезжает не сразу: восстанавливаем
+            # позицию несколько раз, когда уже известна итоговая высота.
+            self._scroll_restore_left = 2
+            self._scroll_restore_timer.start(0)
+        else:
+            self.scroll.verticalScrollBar().setValue(0)
+
+    def _capture_scroll_anchor(self) -> tuple[str, str, int] | None:
+        viewport = self.scroll.viewport()
+        for section in self._sections:
+            title = section.title_label.text()
+            for entry, tile in zip(
+                section.entries, section._tiles, strict=False
+            ):
+                pos = tile.mapTo(viewport, QPoint(0, 0))
+                if pos.y() + tile.height() > 0:
+                    return title, entry.key, pos.y()
+        return None
+
+    def _anchor_tile(self, anchor: tuple[str, str, int]):
+        title, key, _offset = anchor
+        for section in self._sections:
+            if section.title_label.text() != title:
+                continue
+            for entry, tile in zip(
+                section.entries, section._tiles, strict=False
+            ):
+                if entry.key == key:
+                    return tile
+        return None
+
+    def _on_scroll_changed(self, value: int) -> None:
+        if self._restoring_scroll:
+            return
+        bar = self.scroll.verticalScrollBar()
+        self._saved_scroll = max(0, int(value))
+        self._at_bottom = (
+            bar.maximum() > 0 and int(value) >= bar.maximum() - 2
+        )
+
+    def _restore_scroll(self) -> None:
+        bar = self.scroll.verticalScrollBar()
+        if self._at_bottom:
+            target = bar.maximum()
+        else:
+            target = min(self._saved_scroll, bar.maximum())
+            if self._scroll_anchor is not None:
+                tile = self._anchor_tile(self._scroll_anchor)
+                if tile is not None:
+                    viewport = self.scroll.viewport()
+                    pos = tile.mapTo(viewport, QPoint(0, 0))
+                    target = bar.value() + pos.y() - self._scroll_anchor[2]
+        bar.setValue(max(0, min(target, bar.maximum())))
+
+    def _step_scroll_restore(self) -> None:
+        if self._scroll_restore_left <= 0:
+            self._restoring_scroll = False
+            return
+        self._restore_scroll()
+        self._scroll_restore_left -= 1
+        if self._scroll_restore_left <= 0:
+            self._restoring_scroll = False
+            return
+        self._scroll_restore_timer.start(50)
 
     def set_current(self, track_id: int | None) -> None:
         self._current_id = None if track_id is None else int(track_id)
@@ -3090,7 +3189,13 @@ class DiskPage(QWidget):
                 choose=False,
             )
             return
-        self.bookmarks_view.set_sections(sections)
+        preserve_scroll = (
+            self.content_stack.currentWidget() is self.bookmarks_view
+            and self.bookmarks_view.isVisible()
+        )
+        self.bookmarks_view.set_sections(
+            sections, preserve_scroll=preserve_scroll
+        )
         self.bookmarks_view.set_current(self._current_id)
         self.bookmarks_view.set_playing(self._playing)
         self._show_bookmarks_page(
