@@ -53,6 +53,7 @@ from app.ui.widgets import (
     RoundedScrollBar,
     RowActionButton,
     RowPlayGlyph,
+    ScreenFreeze,
     SmoothWheelScroller,
     TitleTooltip,
     TrackList,
@@ -594,6 +595,21 @@ class DiskGrid(QWidget):
         self._relayout(force=True)
         self._materialize()
         QTimer.singleShot(0, self._materialize)
+
+    def prepare_visible(self) -> None:
+        """Достраивает все плитки видимой области до показа страницы.
+
+        Обычная материализация идёт порциями, чтобы не подвешивать UI.
+        Здесь наоборот: страницу показываем только целиком, иначе на
+        новом экране плитки появляются на глазах одна за другой.
+        """
+        self._materialize_timer.stop()
+        for _ in range(128):
+            before = len(self._cards)
+            self._materialize()
+            self._materialize_timer.stop()
+            if len(self._cards) == before:
+                break
 
     def set_inside_highlight(self, enabled: bool) -> None:
         """Подсветка альбомов/папок с играющим треком."""
@@ -1646,6 +1662,7 @@ class DiskPage(QWidget):
         self._search_show_token = 0
         self._pending_search_show: tuple[int, str] | None = None
         self._busy_pending: tuple[int, str] | None = None
+        self._freeze_release_token = 0
         self._busy_delay = QTimer(self)
         self._busy_delay.setSingleShot(True)
         self._busy_delay.setInterval(220)
@@ -1847,6 +1864,7 @@ class DiskPage(QWidget):
         )
         self.content_stack.addWidget(self.search_view)
         self.stack.addWidget(self.content_page)
+        self._view_freeze = ScreenFreeze(self.content_page)
 
         self.stack.setCurrentWidget(self.empty_page)
         self.busy = DiskBusyOverlay(self)
@@ -2437,6 +2455,7 @@ class DiskPage(QWidget):
         )
         self._place_top_buttons()
         self.viewReady.emit()
+        self._release_view_freeze()
 
     def _place_top_buttons(self) -> None:
         center = TILE_LEFT + 10
@@ -2513,6 +2532,7 @@ class DiskPage(QWidget):
         self._place_top_buttons()
         QTimer.singleShot(0, self.list_widget.refresh_visible)
         self.viewReady.emit()
+        self._release_view_freeze_when_ready()
 
     def _show_track_tiles(
         self,
@@ -2544,10 +2564,12 @@ class DiskPage(QWidget):
         self.change_button.setVisible(True)
         self.refresh_button.setVisible(True)
         self._place_top_buttons()
+        page.grid.prepare_visible()
         page.update()
         page.grid.scroll.viewport().update()
         self.content_stack.update()
         self.viewReady.emit()
+        self._release_view_freeze_when_ready()
 
     def _set_list_tracks(self, tracks: list[DiskTrack]) -> None:
         ids = [int(track.id) for track in tracks]
@@ -3103,6 +3125,7 @@ class DiskPage(QWidget):
         page.update()
         page.scroll.viewport().update()
         self.content_stack.update()
+        self._release_view_freeze_when_ready()
 
     # --------------------------------------------------------------- folders
 
@@ -3205,6 +3228,23 @@ class DiskPage(QWidget):
         if folder is None or not Path(folder).is_dir():
             return False
         return load_library_cache(Path(folder)) is not None
+
+    def is_view_settled(self) -> bool:
+        """Текущий вид достроен и готов к показу без «дорисовывания»."""
+        if self._scanning:
+            return False
+        current = self.stack.currentWidget()
+        if current is self.empty_page:
+            return True
+        if current is not self.content_page:
+            return False
+        widget = self.content_stack.currentWidget()
+        if isinstance(widget, DiskViewPage):
+            if widget.grid._materialize_timer.isActive():
+                return False
+        if self._view_freeze.isVisible():
+            return False
+        return True
 
     def _folder_cover_url(
         self, tracks: list[DiskTrack], folder: Path
@@ -3360,15 +3400,55 @@ class DiskPage(QWidget):
         token, text = pending
         if token != self._build_token:
             return
+        if self._view_freeze.isVisible():
+            # Пользователь уже видит готовый прежний кадр: надпись
+            # «Строим…» только выдала бы перестроение.
+            return
         self.busy.start(text)
+
+    def _freeze_view_build(self) -> None:
+        """Оставляет готовый кадр на месте, пока новый вид собирается."""
+        if not self.isVisible():
+            return
+        if self.stack.currentWidget() is not self.content_page:
+            return
+        self._view_freeze.cover(self.content_page)
+
+    def _release_view_freeze(self) -> None:
+        self._freeze_release_token += 1
+        if self._view_freeze.isVisible():
+            self._view_freeze.hide()
+            self.content_page.repaint()
+
+    def _release_view_freeze_when_ready(
+        self, *, delay_ms: int = 25, timeout_ms: int = 600
+    ) -> None:
+        """Убирает снимок, когда плитки и обложки уже готовы."""
+        if not self._view_freeze.isVisible():
+            return
+        self._freeze_release_token += 1
+        token = self._freeze_release_token
+        deadline = time.monotonic() + max(0, timeout_ms) / 1000.0
+
+        def tick() -> None:
+            if token != self._freeze_release_token:
+                return
+            if self._loader.has_pending() and time.monotonic() < deadline:
+                QTimer.singleShot(25, tick)
+                return
+            self._view_freeze.hide()
+            self.content_page.repaint()
+
+        QTimer.singleShot(max(0, delay_ms), tick)
 
     def _start_async_build(self, mode: str) -> None:
         self._build_token += 1
         token = self._build_token
         self._busy_delay.stop()
         self.busy.stop()
-        # На быстрых переключениях лучше показать пустой экран,
-        # чем на пару кадров мигнуть текстом «Строим…».
+        self._freeze_view_build()
+        # На быстрых переключениях лучше показать готовый прежний кадр,
+        # чем пустой экран и появляющиеся по одной плитки.
         self.content_stack.hide()
         self._notify_tracks_view(mode == "cover")
         self._busy_pending = (
@@ -3992,6 +4072,7 @@ class DiskPage(QWidget):
 
     def _reset_library_state(self) -> None:
         self._build_token += 1
+        self._release_view_freeze()
         self._nav_restored = False
         self.busy.stop()
         self._nav_stack.clear()
@@ -4012,6 +4093,12 @@ class DiskPage(QWidget):
         super().resizeEvent(event)
         if self.busy.isVisible():
             self.busy.setGeometry(self.rect())
+        if (
+            self._view_freeze is not None
+            and self._view_freeze.isVisible()
+        ):
+            self._view_freeze.setGeometry(self.content_page.rect())
+            self._view_freeze.raise_()
         self._place_top_buttons()
 
     def showEvent(self, event) -> None:  # noqa: N802, ANN001

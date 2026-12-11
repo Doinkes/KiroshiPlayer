@@ -110,6 +110,7 @@ from app.ui.widgets import (
     RoundedScrollBar,
     RowActionButton,
     RowPlayGlyph,
+    ScreenFreeze,
     SeekSlider,
     SmoothWheelScroller,
     TitleTooltip,
@@ -13251,6 +13252,9 @@ class MainWindow(QMainWindow):
         self._startup_login_only = False
         self._startup_revealed = False
         self._tray_hook_rect: tuple[int, int, int, int] | None = None
+        self._transition_freeze: ScreenFreeze | None = None
+        self._transition_token = 0
+        self._transition_poll: QTimer | None = None
 
         root = QWidget(self)
         root.setObjectName("root")
@@ -13342,6 +13346,10 @@ class MainWindow(QMainWindow):
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
+        if self._transition_freeze is not None and self._transition_freeze.isVisible():
+            parent = self.centralWidget() or self
+            self._transition_freeze.setGeometry(parent.rect())
+            self._transition_freeze.raise_()
         # Во время интерактивного ресайза Windows успевает показать
         # растянутый старый кадр. Синхронная перерисовка убирает шлейф.
         if self.isVisible():
@@ -13356,6 +13364,96 @@ class MainWindow(QMainWindow):
         page = getattr(self.main_page, "radio_page", None)
         if page is not None:
             page.refresh_visuals()
+
+    # ------------------------------------------------------- screen freeze
+
+    def _begin_window_transition(self) -> int:
+        """Замораживает текущий кадр перед крупной сменой экрана."""
+        self._transition_token += 1
+        token = self._transition_token
+        if not self.isVisible():
+            return token
+        parent = self.centralWidget() or self
+        if self._transition_freeze is None:
+            self._transition_freeze = ScreenFreeze(parent)
+        freeze = self._transition_freeze
+        freeze.cover(parent)
+        freeze.setGeometry(parent.rect())
+        freeze.show()
+        freeze.raise_()
+        return token
+
+    def _end_window_transition_when(
+        self,
+        token: int,
+        *,
+        ready=None,
+        min_ms: int = 120,
+        timeout_ms: int = 1400,
+    ) -> None:
+        """Снимает заморозку, когда новый экран действительно готов."""
+        if token != self._transition_token:
+            return
+        started = time.monotonic()
+        if self._transition_poll is not None:
+            self._transition_poll.stop()
+            self._transition_poll.deleteLater()
+        poll = QTimer(self)
+        poll.setInterval(25)
+        self._transition_poll = poll
+
+        def finish() -> None:
+            if token != self._transition_token:
+                return
+            self._transition_token += 1
+            if self._transition_poll is poll:
+                self._transition_poll = None
+            poll.stop()
+            poll.deleteLater()
+            if self._transition_freeze is not None:
+                self._transition_freeze.hide()
+            parent = self.centralWidget() or self
+            parent.repaint()
+
+        def check() -> None:
+            if token != self._transition_token:
+                poll.stop()
+                return
+            elapsed_ms = (time.monotonic() - started) * 1000.0
+            if elapsed_ms >= timeout_ms:
+                finish()
+                return
+            if elapsed_ms < min_ms:
+                return
+            if ready is not None and not ready():
+                return
+            finish()
+
+        poll.timeout.connect(check)
+        poll.start()
+        check()
+
+    def _main_screen_ready(self) -> bool:
+        if self.stack.currentWidget() is not self.main_page:
+            return False
+        page = self.main_page
+        if page._mode == "disk":
+            return self._disk_screen_ready()
+        return bool(page._startup_content_ready) and not self.loader.has_pending()
+
+    def _disk_screen_ready(self) -> bool:
+        if self.stack.currentWidget() is not self.main_page:
+            return False
+        page = self.main_page
+        if page._mode != "disk":
+            return False
+        if not page.radio_page.disk_overlay.isVisible():
+            return False
+        if not page._startup_disk_ready:
+            return False
+        if not page.disk_page.is_view_settled():
+            return False
+        return not self.loader.has_pending()
 
     def _apply_theme(self, theme: str) -> None:
         theme = "light" if theme == "light" else "dark"
@@ -13539,10 +13637,17 @@ class MainWindow(QMainWindow):
             self.stack.setCurrentWidget(self.auth_page)
 
     def _on_login_logged_in(self, token: str, profile: dict) -> None:
+        transition = self._begin_window_transition()
         self.settings.token = token
         self.settings.offline_mode = False
         self.auth_page.set_error("")
         self._enter_main(profile)
+        self._end_window_transition_when(
+            transition,
+            ready=self._main_screen_ready,
+            min_ms=160,
+            timeout_ms=2200,
+        )
         if (
             not self.settings.token_persisted
             or self.settings.last_save_error
@@ -13857,6 +13962,7 @@ class MainWindow(QMainWindow):
         self._reveal_startup()
 
     def _logout(self) -> None:
+        token = self._begin_window_transition()
         self._main_started = False
         self._guest = False
         self._account_available = False
@@ -13874,6 +13980,12 @@ class MainWindow(QMainWindow):
         self.auth_page.set_busy(False)
         self.auth_page.set_error("")
         self._start_guest()
+        self._end_window_transition_when(
+            token,
+            ready=self._disk_screen_ready,
+            min_ms=160,
+            timeout_ms=1400,
+        )
 
     # ------------------------------------------------------------------ close
 

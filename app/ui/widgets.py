@@ -4543,6 +4543,60 @@ class DownloadAllButton(QWidget):
         painter.end()
 
 
+class ScreenFreeze(QWidget):
+    """Неподвижный снимок экрана на время перестроения интерфейса.
+
+    Пока страница собирается в фоне, пользователь видит уже готовый
+    прежний кадр, а не пустоту, мигание и появляющиеся по одной плитки.
+    """
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self._pixmap: QPixmap | None = None
+        self.setObjectName("screenFreeze")
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
+        self.setAutoFillBackground(False)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setCursor(Qt.CursorShape.ArrowCursor)
+        self.hide()
+
+    def cover(self, widget: QWidget) -> bool:
+        """Запоминает текущий кадр виджета и показывает его поверх."""
+        if self.isVisible():
+            return True
+        widget.repaint()
+        pixmap = widget.grab()
+        if pixmap.isNull():
+            return False
+        self._pixmap = pixmap
+        self.setGeometry(widget.rect())
+        self.show()
+        self.raise_()
+        return True
+
+    def paintEvent(self, event) -> None:  # noqa: N802, ANN001
+        if self._pixmap is None:
+            return
+        painter = QPainter(self)
+        painter.drawPixmap(self.rect(), self._pixmap)
+        painter.end()
+
+    # Пока показан снимок, клики и колесо не должны попадать в
+    # перестраиваемый интерфейс.
+    def mousePressEvent(self, event) -> None:  # noqa: N802, ANN001
+        event.accept()
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802, ANN001
+        event.accept()
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802, ANN001
+        event.accept()
+
+    def wheelEvent(self, event) -> None:  # noqa: N802, ANN001
+        event.accept()
+
+
 class Divider(QFrame):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
