@@ -39,7 +39,7 @@ COVER_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
 _FOLDER_COVER_CACHE: dict[tuple[Path, bool], Path | None] = {}
 DISK_COVER_DIR = CACHE_DIR / "disk_covers"
 DISK_LIBRARY_CACHE = CACHE_DIR / "disk_library.json"
-DISK_LIBRARY_VERSION = 7
+DISK_LIBRARY_VERSION = 8
 _YEAR_PREFIX = re.compile(r"^\d{4}\s*-\s*")
 _TRACK_PREFIX = re.compile(r"^\s*\d{1,3}[.\s-]+")
 _ID_SUFFIX = re.compile(r"\s*\[[^\]]*\]\s*$")
@@ -571,7 +571,12 @@ def _read_cue(
             else:
                 name = payload.split()[0] if payload else ""
             current_file = _cue_audio_path(cue_path, name)
-            current = None
+            # EAC в многотрековых CUE пишет INDEX 00 текущего трека
+            # в предыдущем файле, а INDEX 01 — уже в следующем. Не
+            # теряем такой трек при смене FILE: его файл уточнится
+            # ниже по INDEX 01.
+            if current is not None and current.get("has_index1"):
+                current = None
             continue
         if upper.startswith("TRACK "):
             match = re.match(r"TRACK\s+(\d+)", line, re.IGNORECASE)
@@ -583,6 +588,7 @@ def _read_cue(
                 "title": "",
                 "performer": "",
                 "start_ms": 0,
+                "has_index1": False,
             }
             entries.append(current)
             continue
@@ -607,6 +613,11 @@ def _read_cue(
             if match is not None and current is not None:
                 if int(match.group(1)) == 1:
                     current["start_ms"] = _cue_time_ms(match.group(2))
+                    # Для EAC-разметки именно INDEX 01 указывает,
+                    # в каком файле реально начинается трек.
+                    if current_file is not None:
+                        current["file"] = current_file
+                    current["has_index1"] = True
     if not entries:
         return [], set()
     fallback = _cue_fallback_audio(cue_path)

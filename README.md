@@ -17,8 +17,8 @@ DirectSound и ASIO. WASAPI Exclusive и ASIO могут занимать уст
 ## Форматы
 
 MP1/MP2/MP3, OGG Vorbis, WAV, AIFF/AIF и FLAC — нативно через BASS.
-AAC/M4A и WMA — через системные кодеки Windows. CUE и M3U/M3U8
-поддерживаются как разметка и плейлисты. ALAC зависит от кодека системы;
+AAC/M4A и WMA — через системные кодеки Windows. CUE — разметка треков,
+M3U/M3U8 — интернет-радио. ALAC зависит от кодека системы;
 OPUS, APE, WV и DSD (DSF/DFF) не поддерживаются.
 
 Звук: BASS (Un4seen), условия — `third_party/bass/README.txt`.
