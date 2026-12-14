@@ -4950,7 +4950,7 @@ class MainPage(QWidget):
         if mode != self._mode:
             self.radio_page.close_timer_panel()
         continuous = self._continuous_playback()
-        _set_global_player_visible(self, False)
+        self._sync_global_playback()
         if (
             self._local_orbit_active
             and mode not in {"wave", "disk"}
@@ -6038,6 +6038,18 @@ class MainPage(QWidget):
                 # Перемешанная из «Звёзд» орбита: показываем в «Звёздах»
                 # реально играющий трек, а не прошлый выбранный.
                 self._likes_track = self._audio_track
+            elif (
+                self._audio_context not in (None, "likes")
+                and self._player_context not in (None, "likes")
+                and self.player.has_source
+                and self._audio_track is not None
+                and self._current is not None
+                and int(self._current.id) == int(self._audio_track.id)
+            ):
+                # Музыка продолжает играть с другой вкладки: не очищаем
+                # плеер, а оставляем в нём общий играющий трек.
+                self.radio_page.ensure_player_visible()
+                return
             track = self._likes_track
             if track is None:
                 self._play_context = "likes"
@@ -13166,14 +13178,14 @@ class MainPage(QWidget):
         if _audio_context_visible_for(self):
             self._sync_visible_audio_track()
         if _is_background_playback_for(self) and not _shuffle_in_likes_view_for(self):
-            _set_global_player_visible(self, False)
+            self._sync_global_playback()
             if self._mode == "likes":
                 # На паузе в «Звёздах» кружок воспроизведения должен
                 # погаснуть, даже если звучал трек из «Орбиты».
                 self.likes_page.list.set_play_state(bool(playing))
             self.save_playback_state()
             return
-        _set_global_player_visible(self, False)
+        self._sync_global_playback()
         self._sync_likes_playback_active()
         self._sync_album_playback_active()
         focus = self._albums_playback_focus()
