@@ -3521,6 +3521,10 @@ def _continuous_playback_for(page: QWidget) -> bool:
     current = getattr(page, "_current", None) or getattr(
         page, "_audio_track", None
     )
+    local_orbit_paused = bool(
+        getattr(page, "_local_orbit_active", False)
+        and getattr(page, "_play_context", None) == "local"
+    )
     return bool(
         not individual
         and current is not None
@@ -3529,6 +3533,7 @@ def _continuous_playback_for(page: QWidget) -> bool:
                 getattr(page, "_player_context", None) is not None
                 and bool(getattr(player, "has_source", False))
             )
+            or local_orbit_paused
             or getattr(page, "_loading_track_id", None) is not None
         )
     )
@@ -5908,6 +5913,7 @@ class MainPage(QWidget):
         if track is None:
             return
         self._disk_track = track
+        self._disk_track_restored = False
         self._disk_position = max(0, int(self._local_position))
         self._disk_duration = max(0, int(self._local_duration))
         self._play_context = "local"
