@@ -231,6 +231,7 @@ class DiskTile(QWidget):
         self.play_bars: PlayingBars | None = None
         if kind == "track":
             self.play_glyph = RowPlayGlyph(self.cover)
+            self.play_bars = PlayingBars(self.cover)
         else:
             self.play_bars = PlayingBars(self.cover)
         self._cue_badge = QLabel("CUE", self)
@@ -412,17 +413,19 @@ class DiskTile(QWidget):
 
     def _sync_play_glyph(self) -> None:
         if self.play_glyph is not None:
-            if self._current or self.underMouse():
-                self.play_glyph.set_playing(
-                    self._playing and self._current
-                )
+            if self._current:
+                # Текущий трек показывает кружок эквалайзера (в т.ч.
+                # замерший на паузе), а не отдельный значок Play.
+                self.play_glyph.hide()
+            elif self.underMouse():
+                self.play_glyph.set_playing(False)
                 self.play_glyph.show()
                 self.play_glyph.raise_()
             else:
                 self.play_glyph.hide()
         if self.play_bars is not None:
-            self.play_bars.set_active(
-                self._inside_playing and self._playing
+            self.play_bars.set_state(
+                self._inside_playing, self._playing
             )
 
     def enterEvent(self, event) -> None:  # noqa: N802, ANN001
@@ -2147,6 +2150,13 @@ class DiskPage(QWidget):
         if folder is None:
             return
         self._start_scan(folder)
+
+    def show_root(self) -> None:
+        """Возвращает «Проводник» к корню текущего вида."""
+        self._search_query = ""
+        self._nav_stack.clear()
+        self._save_nav_state()
+        self._render()
 
     def _start_scan(self, folder: Path) -> None:
         self._scan_generation += 1

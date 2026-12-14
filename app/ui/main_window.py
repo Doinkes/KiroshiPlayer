@@ -3884,6 +3884,7 @@ class MainPage(QWidget):
         self._disk_duration = 0
         self._disk_track_index = -1
         self._disk_track_restored = False
+        self._disk_user_track = False
         self._local_orbit_tracks: list = []
         self._local_orbit_index = -1
         self._local_orbit_active = False
@@ -4497,6 +4498,7 @@ class MainPage(QWidget):
         self._disk_focused_track_id = None
         self._disk_track_index = -1
         self._disk_track_restored = False
+        self._disk_user_track = False
         self._likes_shuffle = False
         self._likes_shuffle_pool = []
         self._likes_shuffle_queue = []
@@ -5045,6 +5047,11 @@ class MainPage(QWidget):
                     and not self._disk_track_restored
                 )
                 or (
+                    self._play_context == "local"
+                    and self._local_orbit_active
+                    and self._player_context == "local"
+                )
+                or (
                     self.player.is_playing
                     and self._player_context == "disk"
                 )
@@ -5386,6 +5393,7 @@ class MainPage(QWidget):
             return
         self._disk_track = track
         self._disk_track_restored = True
+        self._disk_user_track = False
         duration = _timeline_duration_for(track)
         self._disk_duration = duration
         position = saved_position
@@ -5856,6 +5864,12 @@ class MainPage(QWidget):
         track = self._local_track or self._current
         if track is None:
             return
+        if not getattr(self, "_disk_user_track", False):
+            # В «Проводнике» ещё ничего не запускали — показываем корень
+            # каталога, а не папку, оставшуюся от прошлой навигации.
+            show_root = getattr(self.disk_page, "show_root", None)
+            if show_root is not None:
+                show_root()
         self._disk_track = track
         self._disk_position = max(0, int(self._local_position))
         self._disk_duration = max(0, int(self._local_duration))
@@ -9321,6 +9335,7 @@ class MainPage(QWidget):
         if track is None:
             return
         self._disk_track_restored = False
+        self._disk_user_track = True
         broken = getattr(self, "_broken_paths", None)
         if broken is not None:
             broken.discard(_track_path_key(track))

@@ -2115,6 +2115,8 @@ class PlayingBars(QWidget):
         super().__init__(parent)
         self._phase = 0.0
         self._active = False
+        self._current = False
+        self._playing = False
         self._timer = QTimer(self)
         self._timer.setInterval(80)
         self._timer.timeout.connect(self._advance)
@@ -2125,24 +2127,35 @@ class PlayingBars(QWidget):
         self.hide()
 
     def set_active(self, active: bool) -> None:
-        active = bool(active)
-        if active == self._active:
+        self.set_state(active, active)
+
+    def set_state(self, current: bool, playing: bool) -> None:
+        """Показывает кружок для текущего трека, замораживая анимацию на паузе."""
+        current = bool(current)
+        playing = bool(playing)
+        if current == self._current and playing == self._playing:
             return
-        self._active = active
-        if active:
-            self._timer.start()
-            self.show()
-            self.raise_()
-        else:
+        self._current = current
+        self._playing = playing
+        self._active = bool(current and playing)
+        if not current:
             self._timer.stop()
             self.hide()
+            return
+        self.show()
+        self.raise_()
+        if playing:
+            self._timer.start()
+        else:
+            self._timer.stop()
+        self.update()
 
     def _advance(self) -> None:
         self._phase = (self._phase + 0.16) % 1.0
         self.update()
 
     def showEvent(self, event) -> None:  # noqa: N802, ANN001
-        if self._active:
+        if self._current and self._playing:
             self._timer.start()
         super().showEvent(event)
 
