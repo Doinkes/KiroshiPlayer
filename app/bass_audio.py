@@ -19,6 +19,7 @@ BASS_SAMPLE_FLOAT = 0x100
 BASS_STREAM_DECODE = 0x200000
 BASS_UNICODE = 0x80000000
 BASS_POS_BYTE = 0
+BASS_POS_FLUSH = 0x1000000
 BASS_SYNC_END = 2
 _QWORD_ERROR = (1 << 64) - 1
 BASS_ATTRIB_FREQ = 1
@@ -874,10 +875,36 @@ class BassEngine:
         )
         if int(position) == _QWORD_ERROR:
             raise self._error("не удалось рассчитать позицию перемотки")
-        if not self.bass.BASS_ChannelSetPosition(
-            self._stream, position, BASS_POS_BYTE
-        ):
-            raise self._error("не удалось перемотать трек")
+        # У WASAPI/ASIO звук идёт через декодирующий канал, поэтому буфер
+        # устройства BASS сам не очищает: после перемотки ещё слышна старая
+        # позиция. WASAPI останавливаем со сбросом буфера и запускаем обратно
+        # после перескока, а BASS_POS_FLUSH очищает буферы декодера и эффектов.
+        wasapi_active = bool(
+            self._mode in {"wasapi", "wasapi-ex"}
+            and self._plugin_ready
+            and self.wasapi is not None
+        )
+        if wasapi_active:
+            try:
+                self.wasapi.BASS_WASAPI_Stop(True)
+            except Exception:  # noqa: BLE001
+                wasapi_active = False
+        error: BassError | None = None
+        try:
+            if not self.bass.BASS_ChannelSetPosition(
+                self._stream, position, BASS_POS_BYTE | BASS_POS_FLUSH
+            ):
+                error = self._error("не удалось перемотать трек")
+        finally:
+            if (
+                wasapi_active
+                and self._playing
+                and not self._paused
+                and not self.wasapi.BASS_WASAPI_Start()
+            ):
+                error = error or self._error("не удалось возобновить WASAPI")
+        if error is not None:
+            raise error
 
     def position(self) -> float:
         if not self._stream:
