@@ -3187,11 +3187,13 @@ class RadioPage(QWidget):
         if self.slow_hint.isVisible():
             self._layout_slow_hint()
         self._schedule_resize_repaint()
+        QTimer.singleShot(0, self._layout_nav)
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
         self._nav_hover_timer.start()
         self._schedule_resize_repaint()
+        QTimer.singleShot(0, self._layout_nav)
 
     def _schedule_resize_repaint(self) -> None:
         """После изменения размера перерисовываем экран целиком.
@@ -3623,6 +3625,10 @@ class RadioPage(QWidget):
         else:
             QTimer.singleShot(0, self._relayout_player_controls)
         self._layout_search_overlay()
+        self._layout_nav()
+        # Кнопка Play могла только что появиться: раскладка ещё не
+        # пересчитала её геометрию, поэтому центрируем вкладку повторно.
+        QTimer.singleShot(0, self._layout_nav)
         self.update()
 
     def _relayout_player_controls(self) -> None:
@@ -4715,13 +4721,16 @@ class RadioPage(QWidget):
             active = pills[0]
         # Активная вкладка центрируется по кнопке Play, а не по остатку
         # ширины после аватарки/шестерёнки. Неактивные сдвигаются от неё.
+        # Если плеер скрыт (пустой «Проводник», плитки и т.п.), кнопка Play
+        # ещё не разложена — центрируемся по самой странице.
         play_button = getattr(self, "play_button", None)
-        if play_button is not None:
-            play_center = play_button.mapTo(
+        play_center = self.width() // 2
+        if play_button is not None and play_button.isVisible():
+            point = play_button.mapTo(
                 self, QPoint(play_button.width() // 2, 0)
             ).x()
-        else:
-            play_center = self.width() // 2
+            if 0 <= point <= self.width():
+                play_center = point
         center = self.nav_widget.mapFrom(
             self, QPoint(play_center, 0)
         ).x()
