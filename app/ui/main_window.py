@@ -8844,15 +8844,10 @@ class MainPage(QWidget):
             )
             if getattr(self, "_offline_shuffle", False):
                 self._offline_queue = self._shuffled_offline(current=current)
-                next_index = 0
-                self._wave_tracks = list(self._offline_queue)
             else:
-                self._offline_index = len(self._offline_queue) - 1
-                self._wave_position = 0
-                self.player.stop()
-                self.radio_page.set_playing(False)
-                self.play_button.set_mode("play")
-                return
+                self._offline_queue = list(self._offline_pool)
+            next_index = 0
+            self._wave_tracks = list(self._offline_queue)
         self._offline_index = next_index
         self.player.stop()
         self._play_track(
