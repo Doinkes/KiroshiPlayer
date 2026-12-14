@@ -1455,7 +1455,10 @@ class SettingsDialog(QDialog):
             self, "Папка загрузок", str(self._download_dir)
         )
         if directory:
-            self._download_dir = Path(directory)
+            path = Path(directory)
+            if path.name.lower() not in {"kiroshiplayer", "kiroshi player"}:
+                path = path / "KiroshiPlayer"
+            self._download_dir = path
             self._update_path()
 
     def _open_folder(self) -> None:

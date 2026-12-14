@@ -3889,7 +3889,6 @@ class MainPage(QWidget):
         self._local_orbit_folder: Path | None = None
         self._local_orbit_recursive = False
         self._pending_local_orbit_restore = False
-        self._resume_local_orbit_after_login = False
         self._broken_paths: set[str] = set()
         self._cue_segment_done = False
         self._likes_focused_track_id: int | None = None
@@ -4542,17 +4541,11 @@ class MainPage(QWidget):
             self.top_toast.hide()
         self._update_header()
 
-    def start(
-        self,
-        profile: dict,
-        quiet: bool = False,
-        resume_local_orbit: bool = False,
-    ) -> None:
+    def start(self, profile: dict, quiet: bool = False) -> None:
         fresh_account = self._autoplay_next_start
         self._autoplay_next_start = False
         self.reset()
         self._quiet_startup = bool(quiet)
-        self._resume_local_orbit_after_login = bool(resume_local_orbit)
         self.offline = bool(profile.get("offline")) or self.settings.offline_mode
         self._startup_likes_pending = self.settings.download_likes_on_start
         self._download_drive_present = self._download_drive_available()
@@ -4630,8 +4623,6 @@ class MainPage(QWidget):
             self._restore_track_id = 0
             self._restore_position = 0
             self._autoplay_after_load = False
-        else:
-            self._resume_local_orbit_after_login = False
         self.radio_page.set_profile(profile)
         self._apply_cached_avatar()
         self.radio_page.set_theme(self.settings.theme)
@@ -4729,8 +4720,6 @@ class MainPage(QWidget):
         if not self._pending_local_orbit_restore:
             return
         self._pending_local_orbit_restore = False
-        resume = bool(getattr(self, "_resume_local_orbit_after_login", False))
-        self._resume_local_orbit_after_login = False
         settings = self.settings
         try:
             folder = Path(settings.local_orbit_folder)
@@ -4791,8 +4780,7 @@ class MainPage(QWidget):
         self._local_orbit_recursive = settings.local_orbit_recursive
         self._disk_repeat_mode = settings.local_orbit_repeat
         play = bool(
-            settings.local_orbit_playing
-            and (settings.autoplay_on_start or resume)
+            settings.autoplay_on_start and settings.local_orbit_playing
         )
         self._start_local_orbit(
             tracks,
@@ -13877,10 +13865,9 @@ class MainWindow(QMainWindow):
                 self.main_page._local_orbit_recursive,
                 bool(self.main_page.player.is_playing),
             )
-        was_local_playing = bool(local_state and local_state[-1])
-        if was_local_playing:
+        if local_state is not None:
             # Вход в аккаунт не должен ставить локальную орбиту на паузу:
-            # сохраняем её состояние и продолжим воспроизведение после входа.
+            # сохраняем её состояние и восстановим его после входа.
             self.main_page.save_playback_state()
         self._main_started = True
         self._guest = False
@@ -13895,14 +13882,10 @@ class MainWindow(QMainWindow):
         self.service.cache_profile(profile)
         self.auth_page.set_busy(False)
         self.stack.setCurrentWidget(self.main_page)
-        self.main_page.start(
-            profile,
-            quiet=self._deferred_show,
-            resume_local_orbit=was_local_playing,
-        )
+        self.main_page.start(profile, quiet=self._deferred_show)
         self.main_page.switch_mode("wave")
         self._apply_account_gate()
-        if local_state is not None and not self.main_page._pending_local_orbit_restore:
+        if local_state is not None:
             (
                 tracks,
                 track,
@@ -13912,6 +13895,9 @@ class MainWindow(QMainWindow):
                 recursive,
                 playing,
             ) = local_state
+            # Отменяем отложенное восстановление из настроек: ниже
+            # возвращаем именно то состояние, которое было на момент входа.
+            self.main_page._pending_local_orbit_restore = False
             self.main_page._local_orbit_folder = folder
             self.main_page._local_orbit_recursive = recursive
             self.main_page._disk_repeat_mode = repeat
