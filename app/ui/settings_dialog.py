@@ -142,33 +142,35 @@ def _path_size(path: Path) -> int:
 
 
 def _cache_paths() -> tuple[tuple[Path, ...], tuple[Path, ...]]:
-    from app.config import CACHE_DIR, COVER_CACHE_DIR, TRACK_CACHE_DIR
+    from app.config import COVER_CACHE_DIR, TRACK_CACHE_DIR
+    from app.disk_music import DISK_COVER_DIR, DISK_LIBRARY_CACHE
     from app.service import OFFLINE_COVER_DIR
 
-    # runtime не трогаем: там может лежать распаковка текущего процесса.
+    # runtime и логи не трогаем: в runtime может лежать распаковка
+    # текущего процесса, а логи нужны для диагностики.
     dirs = (
         COVER_CACHE_DIR,
         TRACK_CACHE_DIR,
         OFFLINE_COVER_DIR,
+        DISK_COVER_DIR,
     )
-    logs = (
-        CACHE_DIR / "app.log",
-        CACHE_DIR / "crash.log",
-        CACHE_DIR / "crash.log.1",
+    files = (
+        DISK_LIBRARY_CACHE,
+        DISK_LIBRARY_CACHE.with_suffix(".json.tmp"),
     )
-    return dirs, logs
+    return dirs, files
 
 
 def _cache_size() -> int:
-    dirs, logs = _cache_paths()
-    return sum(_path_size(path) for path in (*dirs, *logs))
+    dirs, files = _cache_paths()
+    return sum(_path_size(path) for path in (*dirs, *files))
 
 
 def _clear_cache_files() -> tuple[int, int]:
-    """Удаляет кэш и логи. Возвращает (освобождено, число ошибок)."""
+    """Удаляет кэш обложек, треков и библиотеки. Возвращает (освобождено, ошибки)."""
     freed = _cache_size()
     errors = 0
-    dirs, logs = _cache_paths()
+    dirs, files = _cache_paths()
     for path in dirs:
         try:
             for entry in path.iterdir():
@@ -182,7 +184,7 @@ def _clear_cache_files() -> tuple[int, int]:
         except OSError:
             if path.exists():
                 errors += 1
-    for path in logs:
+    for path in files:
         try:
             path.unlink(missing_ok=True)
         except OSError:
@@ -192,6 +194,20 @@ def _clear_cache_files() -> tuple[int, int]:
     except OSError:
         pass
     return freed, errors
+
+
+def cache_size() -> int:
+    """Размер пользовательского кэша (обложки, треки, библиотека)."""
+    return _cache_size()
+
+
+def clear_caches() -> tuple[int, int]:
+    """Очищает пользовательский кэш. Возвращает (освобождено, ошибки)."""
+    return _clear_cache_files()
+
+
+def format_size(size: int) -> str:
+    return _format_size(size)
 
 
 class _ThemeBusyOverlay(QWidget):
@@ -302,6 +318,7 @@ class SettingsDialog(QDialog):
     RESULT_DELETE_PERSONAL = 103
     RESULT_DELETE_ALL = 104
     RESULT_LOGIN = 105
+    RESULT_CLEAR_CACHE = 106
 
     audioDeviceApplied = Signal(str)
     tempoEngineApplied = Signal(str)
@@ -1000,6 +1017,25 @@ class SettingsDialog(QDialog):
         personal_layout.addLayout(personal_row)
         layout.addWidget(personal_group)
 
+        cache_group, cache_layout = self._group(
+            "Кэш",
+            "Обложки, временно скачанные треки и результаты сканирования "
+            "«Проводника». После очистки каталог будет просканирован заново.",
+        )
+        self.cache_size_label = self._hint("", content)
+        self.cache_size_label.setObjectName("dataSize")
+        cache_layout.addWidget(self.cache_size_label)
+        cache_row = QHBoxLayout()
+        cache_row.setSpacing(8)
+        clear_cache = QPushButton("Очистить кэш", content)
+        clear_cache.setObjectName("ghostButton")
+        clear_cache.setCursor(Qt.CursorShape.PointingHandCursor)
+        clear_cache.clicked.connect(self._clear_cache)
+        cache_row.addWidget(clear_cache)
+        cache_row.addStretch(1)
+        cache_layout.addLayout(cache_row)
+        layout.addWidget(cache_group)
+
         reset_group, reset_layout = self._group(
             "Обнулить",
             "Выйти из аккаунта, удалить настройки, кэш и все данные "
@@ -1078,6 +1114,10 @@ class SettingsDialog(QDialog):
         self.personal_size_label.setText(
             f"Закладок: {marks} · Закреплённых орбит: {pins}"
         )
+        if hasattr(self, "cache_size_label"):
+            self.cache_size_label.setText(
+                f"Занято: {_format_size(_cache_size())}"
+            )
 
     def _reset_app_settings(self) -> None:
         if not self._confirm(
@@ -1105,6 +1145,16 @@ class SettingsDialog(QDialog):
         self.settings.disk_bookmarks_only = False
         self.settings.set_pinned_waves([])
         self.done(self.RESULT_DELETE_PERSONAL)
+
+    def _clear_cache(self) -> None:
+        if not self._confirm(
+            "Очистить кэш?",
+            "Будут удалены обложки, временно скачанные треки и результаты "
+            "сканирования «Проводника». Каталог будет просканирован заново.",
+            "Очистить",
+        ):
+            return
+        self.done(self.RESULT_CLEAR_CACHE)
 
     def _delete_all_data(self) -> None:
         if not self._confirm(

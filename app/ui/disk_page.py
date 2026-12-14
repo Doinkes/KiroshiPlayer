@@ -2140,6 +2140,13 @@ class DiskPage(QWidget):
             return
         self._start_scan(folder)
 
+    def rescan_catalog(self) -> None:
+        """Принудительно перечитывает каталог после очистки кэша."""
+        folder = self._settings.disk_music_dir
+        if folder is None:
+            return
+        self._start_scan(folder)
+
     def _start_scan(self, folder: Path) -> None:
         self._scan_generation += 1
         generation = self._scan_generation

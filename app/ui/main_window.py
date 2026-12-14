@@ -3575,6 +3575,66 @@ def _track_path_key(track) -> str:  # noqa: ANN001
         return ""
 
 
+def _track_folder_key(track) -> str:  # noqa: ANN001
+    raw = getattr(track, "folder", None)
+    if raw is None:
+        return ""
+    try:
+        return str(Path(raw)).casefold()
+    except (OSError, TypeError, ValueError):
+        return ""
+
+
+def _scanned_track_signature(track) -> tuple:  # noqa: ANN001
+    artists = getattr(track, "artists", None) or []
+    albums = getattr(track, "albums", None) or []
+    return (
+        _track_folder_key(track),
+        int(getattr(track, "duration_ms", 0) or 0),
+        int(getattr(track, "track_number", 0) or 0),
+        str(getattr(artists[0], "name", "") if artists else "").casefold(),
+        str(getattr(albums[0], "title", "") if albums else "").casefold(),
+    )
+
+
+def _match_scanned_track(  # noqa: ANN001
+    old, tracks, used: set[int] | None = None
+):
+    """Находит трек из свежего сканирования, даже если файл переименован."""
+    if old is None:
+        return None
+    used = used or set()
+    key = _track_path_key(old)
+    if key:
+        for item in tracks:
+            if id(item) not in used and _track_path_key(item) == key:
+                return item
+    signature = _scanned_track_signature(old)
+    candidates = [
+        item
+        for item in tracks
+        if id(item) not in used and _scanned_track_signature(item) == signature
+    ]
+    if len(candidates) == 1:
+        return candidates[0]
+    # Ренейм мог изменить и исполнителя в имени файла, тогда сверяем
+    # длительность и номер трека в той же папке.
+    folder = _track_folder_key(old)
+    duration = int(getattr(old, "duration_ms", 0) or 0)
+    number = int(getattr(old, "track_number", 0) or 0)
+    loose = [
+        item
+        for item in tracks
+        if id(item) not in used
+        and _track_folder_key(item) == folder
+        and int(getattr(item, "duration_ms", 0) or 0) == duration
+        and (number <= 0 or int(getattr(item, "track_number", 0) or 0) == number)
+    ]
+    if len(loose) == 1:
+        return loose[0]
+    return None
+
+
 def _cue_target_for_position(track, tracks, position: int):  # noqa: ANN001
     """CUE-трек того же файла, в который попадает позиция шкалы."""
     key = _track_path_key(track)
@@ -5309,37 +5369,34 @@ class MainPage(QWidget):
         self.disk_page.set_play_state(False)
 
     def _sync_disk_state_after_scan(self) -> None:
-        """Сопоставляет текущие треки с новой библиотекой по путям."""
+        """Сопоставляет текущие треки с новой библиотекой по путям и тегам."""
         tracks = self.disk_page.tracks
         mapping = {
             _track_path_key(track): track
             for track in tracks
             if _track_path_key(track)
         }
-        if self._local_orbit_tracks:
-            self._local_orbit_tracks = [
-                mapping.get(_track_path_key(track), track)
-                for track in self._local_orbit_tracks
-            ]
-        if self._local_track is not None:
-            self._local_track = mapping.get(
-                _track_path_key(self._local_track), self._local_track
-            )
+        if getattr(self, "_local_orbit_folder", None) is not None:
+            self._refresh_local_orbit_after_scan(tracks)
         if self._disk_track is not None:
-            found = mapping.get(_track_path_key(self._disk_track))
-            if found is None:
-                self._disk_track = None
-            else:
-                self._disk_track = found
+            found = _match_scanned_track(self._disk_track, tracks)
+            renamed = bool(
+                found is not None
+                and _track_path_key(found) != _track_path_key(self._disk_track)
+            )
+            self._disk_track = found
+            if renamed and self._play_context == "disk":
+                self._current = found
+                self._audio_track = found
+                self._refresh_playing_track_metadata(found)
         current = self._current
-        if current is not None and (
-            getattr(current, "is_disk", False)
-            or self._play_context == "disk"
-        ):
+        if current is not None and self._play_context == "disk":
             found = mapping.get(_track_path_key(current))
+            if found is None:
+                found = _match_scanned_track(current, tracks)
             if found is not None:
                 self._current = found
-            elif self._play_context == "disk":
+            else:
                 # Файл удалён: не оставляем «играющий» индикатор.
                 self.player.stop()
                 self._player_context = None
@@ -5361,6 +5418,48 @@ class MainPage(QWidget):
         else:
             self.disk_page.set_current(None)
             self.disk_page.set_play_state(False)
+
+    def _refresh_local_orbit_after_scan(self, tracks) -> None:  # noqa: ANN001
+        """Обновляет очередь локальной орбиты после пересканирования."""
+        scope = self.disk_page.orbit_tracks_for_folder(
+            Path(self._local_orbit_folder), self._local_orbit_recursive
+        )
+        if not scope:
+            return
+        resolved: list = []
+        used: set[int] = set()
+        for old in self._local_orbit_tracks:
+            match = _match_scanned_track(old, scope, used)
+            if match is not None:
+                resolved.append(match)
+                used.add(id(match))
+        for item in scope:
+            if id(item) not in used:
+                resolved.append(item)
+        self._local_orbit_tracks = resolved
+        if self._local_track is not None:
+            match = _match_scanned_track(self._local_track, resolved)
+            if match is not None:
+                self._local_track = match
+                if self._play_context == "local":
+                    self._current = match
+                    self._audio_track = match
+                    self._local_duration = _timeline_duration_for(match)
+                    if self._local_duration > 0:
+                        self._local_position = min(
+                            self._local_position, self._local_duration
+                        )
+                    self._refresh_playing_track_metadata(match)
+        self._local_orbit_index = self._find_index(
+            self._local_orbit_tracks, self._local_track
+        )
+
+    def _refresh_playing_track_metadata(self, track) -> None:  # noqa: ANN001
+        if track is None:
+            return
+        self.player_title.setText(track_title(track))
+        self.player_meta.setText(track_meta(track))
+        self.radio_page.replace_track_metadata(track, False)
 
     def _restore_disk_ui(self) -> None:
         track = self._disk_track
@@ -11352,6 +11451,10 @@ class MainPage(QWidget):
             self._refresh_pinned_waves()
             self._toast("Закладки и орбиты удалены")
             return
+        if result == dialog.RESULT_CLEAR_CACHE:
+            self.themeChangeRequested.emit(previous_theme)
+            self._clear_cache_and_rescan()
+            return
         if result == dialog.RESULT_DELETE_ALL:
             self._wipe_all_data_and_exit()
             return
@@ -11377,6 +11480,22 @@ class MainPage(QWidget):
             )
         else:
             self._toast("Настройки сохранены")
+
+    def _clear_cache_and_rescan(self) -> None:
+        """Удаляет кэш и перечитывает каталог «Проводника» без перезапуска."""
+        from app.ui.settings_dialog import clear_caches, format_size
+
+        self.service.cancel_load()
+        freed, errors = clear_caches()
+        self.loader.clear_memory()
+        self.disk_page.rescan_catalog()
+        if errors:
+            self._toast_top_error(
+                f"Кэш очищен частично · {format_size(freed)}. "
+                "Перезапустите приложение, чтобы освободить занятые файлы."
+            )
+        else:
+            self._toast(f"Кэш очищен · {format_size(freed)}")
 
     def _wipe_all_data_and_exit(self) -> None:
         """Удаляет данные приложения (кроме загрузок) и закрывает его."""

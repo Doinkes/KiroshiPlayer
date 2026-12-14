@@ -456,6 +456,13 @@ class CoverLoader(QObject):
         finally:
             reply.deleteLater()
 
+    def clear_memory(self) -> None:
+        """Сбрасывает кэш готовых обложек, не отменяя текущие загрузки."""
+        self._memory.clear()
+        self._memory_bytes = 0
+        self._rendered.clear()
+        self._rendered_bytes = 0
+
     def cleanup(self) -> None:
         self._memory.clear()
         self._memory_bytes = 0
