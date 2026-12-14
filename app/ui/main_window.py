@@ -9097,6 +9097,67 @@ class MainPage(QWidget):
             if getattr(item, "folder", None) == folder
         ]
 
+    def _album_repeat_tracks(self, track) -> list:
+        """Треки того же альбома (исполнитель + название)."""
+        albums = getattr(track, "albums", None) or []
+        if not albums or not getattr(albums[0], "title", ""):
+            return []
+        title = str(albums[0].title).casefold()
+        artists = getattr(track, "artists", None) or []
+        artist = (
+            str(artists[0].name).casefold() if artists else ""
+        )
+        result = []
+        seen: set[int] = set()
+        candidates = list(self.disk_page.tracks) + list(
+            self._local_orbit_tracks
+        )
+        for item in candidates:
+            item_albums = getattr(item, "albums", None) or []
+            if (
+                not item_albums
+                or str(getattr(item_albums[0], "title", "")).casefold()
+                != title
+            ):
+                continue
+            item_artists = getattr(item, "artists", None) or []
+            item_artist = (
+                str(item_artists[0].name).casefold()
+                if item_artists
+                else ""
+            )
+            if artist and item_artist and item_artist != artist:
+                continue
+            key = int(item.id)
+            if key in seen:
+                continue
+            seen.add(key)
+            result.append(item)
+        return result if len(result) > 1 else []
+
+    def _repeat_pool_for_track(self, track) -> list:
+        """Папка текущего трека, иначе альбом."""
+        folder = getattr(track, "folder", None)
+        folder_tracks: list = []
+        if folder is not None:
+            folder_tracks = [
+                item
+                for item in self.disk_page.tracks
+                if getattr(item, "folder", None) == folder
+            ]
+            if not folder_tracks:
+                folder_tracks = [
+                    item
+                    for item in self._local_orbit_tracks
+                    if getattr(item, "folder", None) == folder
+                ]
+        if len(folder_tracks) > 1:
+            return folder_tracks
+        album_tracks = self._album_repeat_tracks(track)
+        if album_tracks:
+            return album_tracks
+        return folder_tracks
+
     def _disk_shuffle_pool(self) -> list:
         pool = list(self.disk_page.playback_tracks)
         if not pool:
@@ -9171,7 +9232,7 @@ class MainPage(QWidget):
                 if int(item.id) != int(track.id)
             ] or pool
             return random.choice(candidates) if candidates else track
-        tracks = self._disk_folder_tracks(track)
+        tracks = self._repeat_pool_for_track(track)
         if not tracks:
             return None
         index = self._find_index(tracks, track)
@@ -9823,7 +9884,11 @@ class MainPage(QWidget):
             self._advance_local_shuffle(True, background=background)
             return
         if mode == "folder":
-            target = tracks[(index + 1) % len(tracks)]
+            pool = self._repeat_pool_for_track(current) or tracks
+            pool_index = self._find_index(pool, current)
+            if pool_index < 0:
+                pool_index = 0
+            target = pool[(pool_index + 1) % len(pool)]
         elif index < len(tracks) - 1:
             target = tracks[index + 1]
         else:
@@ -9855,10 +9920,14 @@ class MainPage(QWidget):
         if current is None:
             return
         index = self._find_index(tracks, current)
-        if index > 0:
+        if self._disk_repeat_mode == "folder":
+            pool = self._repeat_pool_for_track(current) or tracks
+            pool_index = self._find_index(pool, current)
+            if pool_index < 0:
+                pool_index = 0
+            target = pool[(pool_index - 1) % len(pool)]
+        elif index > 0:
             target = tracks[index - 1]
-        elif self._disk_repeat_mode == "folder":
-            target = tracks[-1]
         else:
             self.player.seek(0)
             return
