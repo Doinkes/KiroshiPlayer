@@ -1028,7 +1028,7 @@ class SettingsDialog(QDialog):
         cache_row = QHBoxLayout()
         cache_row.setSpacing(8)
         clear_cache = QPushButton("Очистить кэш", content)
-        clear_cache.setObjectName("ghostButton")
+        clear_cache.setObjectName("dangerButton")
         clear_cache.setCursor(Qt.CursorShape.PointingHandCursor)
         clear_cache.clicked.connect(self._clear_cache)
         cache_row.addWidget(clear_cache)
