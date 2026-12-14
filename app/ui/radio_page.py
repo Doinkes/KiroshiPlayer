@@ -1855,7 +1855,13 @@ class RadioPage(QWidget):
                 self._layout_likes_overlay()
         else:
             self.tab_orbit.set_framed(False)
-            self.set_seed_wave_title(self._seed_title)
+            if self._local_orbit:
+                self.set_orbit_caption(
+                    "Орбита - Проводник",
+                    closable=not self._guest_mode,
+                )
+            else:
+                self.set_seed_wave_title(self._seed_title)
         if self._offline_mode and self._active_tab == "search":
             self.set_active_tab("wave")
         self._sync_orbit_icon()
@@ -5101,7 +5107,11 @@ class RadioPage(QWidget):
                 "shuffle": (
                     "Перемешать папку"
                     if (self._local_repeat or self._active_tab == "disk")
-                    else "Перемешать треки"
+                    else (
+                        "Перемешать орбиту"
+                        if self._active_tab == "wave"
+                        else "Перемешать треки"
+                    )
                 ),
             }[mode]
         )
@@ -5114,7 +5124,9 @@ class RadioPage(QWidget):
             except ValueError:
                 index = 0
             mode = order[(index + 1) % len(order)]
-        elif self._active_tab == "likes":
+        elif self._active_tab == "likes" or (
+            self._active_tab == "wave" and self._offline_mode
+        ):
             order = ("off", "track", "shuffle")
             try:
                 index = order.index(self._repeat_mode)
