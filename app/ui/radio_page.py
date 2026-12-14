@@ -1176,6 +1176,7 @@ class RadioPage(QWidget):
         self._nav_hover_timer.setInterval(50)
         self._nav_hover_timer.timeout.connect(self._sync_nav_hover)
         self._nav_hover_timer.start()
+        self._nav_hover_locked = False
         self._pending_cursor_pill: NavPill | None = None
         self._pending_cursor_geom = None
         self._nav_cursor_timer = QTimer(self)
@@ -4620,6 +4621,8 @@ class RadioPage(QWidget):
 
     def _sync_nav_hover(self) -> None:
         """Убирает зависшее наведение после сдвига вкладок под курсором."""
+        if self._nav_hover_locked:
+            return
         pills = (
             self.tab_search,
             self.tab_orbit,
@@ -4662,6 +4665,7 @@ class RadioPage(QWidget):
         self._nav_cursor_timer.stop()
         self._pending_cursor_pill = None
         self._pending_cursor_geom = None
+        self._set_nav_hover_locked(False)
         self._reset_nav_hover()
         self._close_sound_popup()
         self.close_timer_panel()
@@ -4675,9 +4679,30 @@ class RadioPage(QWidget):
             lambda: self._center_cursor_on(self.tab_orbit),
         )
 
+    def _nav_pills(self) -> tuple[NavPill, ...]:
+        return (
+            self.tab_search,
+            self.tab_orbit,
+            self.tab_stars,
+            self.tab_disk,
+        )
+
+    def _set_nav_hover_locked(self, locked: bool) -> None:
+        """Блокирует реакцию вкладок на курсор во время переключения."""
+        locked = bool(locked)
+        if locked == self._nav_hover_locked:
+            return
+        self._nav_hover_locked = locked
+        for pill in self._nav_pills():
+            pill.set_hover_suppressed(locked)
+
     def _on_tab_clicked(self, mode: str) -> None:
+        self._set_nav_hover_locked(True)
         self.tabRequested.emit(mode)
         if self._active_tab != mode:
+            if self._pending_cursor_pill is None:
+                self._set_nav_hover_locked(False)
+                self._sync_nav_hover()
             return
         pill = {
             "search": self.tab_search,
@@ -4686,14 +4711,6 @@ class RadioPage(QWidget):
             "disk": self.tab_disk,
         }[mode]
         self._schedule_cursor_after_tab_settle(pill)
-
-    def _nav_pills(self) -> tuple[NavPill, ...]:
-        return (
-            self.tab_search,
-            self.tab_orbit,
-            self.tab_stars,
-            self.tab_disk,
-        )
 
     def _schedule_cursor_after_tab_settle(self, pill: NavPill) -> None:
         """Переносит курсор только после остановки кнопки на месте."""
@@ -4705,11 +4722,13 @@ class RadioPage(QWidget):
         pill = self._pending_cursor_pill
         if pill is None:
             self._nav_cursor_timer.stop()
+            self._set_nav_hover_locked(False)
             return
         if not self.isVisible() or not pill.isVisible():
             self._pending_cursor_pill = None
             self._pending_cursor_geom = None
             self._nav_cursor_timer.stop()
+            self._set_nav_hover_locked(False)
             return
         if any(item.is_animating() for item in self._nav_pills()):
             self._pending_cursor_geom = None
@@ -4722,6 +4741,8 @@ class RadioPage(QWidget):
         self._pending_cursor_geom = None
         self._nav_cursor_timer.stop()
         self._center_cursor_on(pill)
+        self._set_nav_hover_locked(False)
+        self._sync_nav_hover()
 
     @staticmethod
     def _center_cursor_on(pill: QWidget) -> None:

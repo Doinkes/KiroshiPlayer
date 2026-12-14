@@ -1304,6 +1304,7 @@ class NavPill(QWidget):
         self._icon_side = "right" if icon_side == "right" else "left"
         self._active = False
         self._hover = False
+        self._hover_suppressed = False
         self._available = True
         self._locked = False
         self._lock_icon_visible = True
@@ -1422,6 +1423,26 @@ class NavPill(QWidget):
             self._animate(0.0)
         self.update()
 
+    @property
+    def hover_suppressed(self) -> bool:
+        return self._hover_suppressed
+
+    def set_hover_suppressed(self, suppressed: bool) -> None:
+        """Игнорирует курсор на время переключения вкладок."""
+        suppressed = bool(suppressed)
+        if suppressed == self._hover_suppressed:
+            return
+        self._hover_suppressed = suppressed
+        if suppressed:
+            had_hover = self._hover or self._close_hover
+            self._hover = False
+            self._close_hover = False
+            if had_hover and not self._active:
+                self._animate(0.0)
+            if had_hover:
+                self.update()
+        self._sync_cursor()
+
     def _sync_cursor(self) -> None:
         if self._locked or not self._available:
             self.setCursor(Qt.CursorShape.ArrowCursor)
@@ -1440,7 +1461,11 @@ class NavPill(QWidget):
 
     def set_hovered(self, hovered: bool) -> None:
         """Синхронизирует наведение с фактическим положением курсора."""
-        hovered = bool(hovered) and self._available
+        hovered = (
+            bool(hovered)
+            and self._available
+            and not self._hover_suppressed
+        )
         if self._hover == hovered and (hovered or not self._close_hover):
             return
         self._hover = hovered
@@ -1501,6 +1526,8 @@ class NavPill(QWidget):
         super().enterEvent(event)
         if self._locked or not self._available:
             return
+        if self._hover_suppressed:
+            return
         if (
             QApplication.applicationState()
             != Qt.ApplicationState.ApplicationActive
@@ -1519,6 +1546,13 @@ class NavPill(QWidget):
         self.set_hovered(False)
 
     def mouseMoveEvent(self, event) -> None:  # noqa: N802, ANN001
+        if self._hover_suppressed:
+            if self._close_hover:
+                self._close_hover = False
+                self._sync_cursor()
+                self.update()
+            super().mouseMoveEvent(event)
+            return
         if self._closable and self._active:
             inside = self._close_rect().contains(event.position())
             if inside != self._close_hover:
@@ -1535,6 +1569,8 @@ class NavPill(QWidget):
         if event.button() == Qt.MouseButton.LeftButton:
             event.accept()
             if self._locked or not self._available:
+                return
+            if self._hover_suppressed and not self._active:
                 return
             if self._closable:
                 if self._active and self._close_rect().contains(
