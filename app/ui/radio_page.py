@@ -1148,7 +1148,7 @@ class RadioPage(QWidget):
         self._likes_tracks_visible = True
         self._likes_playback_active = False
         self._album_playback_active = False
-        self._disk_tracks_visible = True
+        self._disk_tracks_visible = False
         self._disk_ready = False
         self._current_album_downloaded = False
         self._all_albums_downloaded = False
@@ -2855,9 +2855,7 @@ class RadioPage(QWidget):
         if not self._loading:
             self.play_button.set_mode("pause" if playing else "play")
         if self.disk_overlay.isVisible():
-            self._set_player_visible(
-                self._disk_tracks_visible or self._disk_track_active
-            )
+            self._set_player_visible(self._disk_player_visible())
             self._layout_disk_overlay()
             self._raise_download_indicator()
 
@@ -3456,11 +3454,10 @@ class RadioPage(QWidget):
             self.albums_overlay.hide()
             self._albums_visible = False
             self.pinned_waves.hide()
-            # Плеер занимает место только когда есть выбранный трек.
-            # Иначе в полноэкранном «Проводнике» пустая панель
-            # перекрывала бы нижнюю половину обложек.
-            self._set_player_visible(self._disk_track_active)
-            if not self._disk_track_active:
+            # Плеер занимает место, только если что-то играет или открыт
+            # список треков, из которого можно запустить воспроизведение.
+            self._set_player_visible(self._disk_player_visible())
+            if not self._disk_player_visible():
                 # В «Проводнике» без трека не должно оставаться ни плеера,
                 # ни формата/битрейта от предыдущего раздела.
                 self._bitrate_text = ""
@@ -3687,11 +3684,11 @@ class RadioPage(QWidget):
         self._raise_download_indicator()
 
     def set_disk_tracks_visible(self, visible: bool) -> None:
-        """Плеер в «Проводнике» занимает место только под трек."""
+        """Плеер в «Проводнике» нужен для списка треков или звучащего трека."""
         self._disk_tracks_visible = bool(visible)
         if not self.disk_overlay.isVisible():
             return
-        self._set_player_visible(self._disk_track_active)
+        self._set_player_visible(self._disk_player_visible())
         self._layout_disk_overlay()
         self._raise_download_indicator()
 
@@ -3700,9 +3697,13 @@ class RadioPage(QWidget):
         self._disk_track_active = bool(active)
         if not self.disk_overlay.isVisible():
             return
-        self._set_player_visible(self._disk_track_active)
+        self._set_player_visible(self._disk_player_visible())
         self._layout_disk_overlay()
         self._raise_download_indicator()
+
+    def _disk_player_visible(self) -> bool:
+        """Плеер «Проводника»: выбранный трек или открытый список треков."""
+        return bool(self._disk_track_active or self._disk_tracks_visible)
 
     def _surface_player_visible(self) -> bool | None:
         """Нужен ли плеер на поверхности, которая сейчас видна.
@@ -3711,7 +3712,7 @@ class RadioPage(QWidget):
         (например, «Орбита») — тогда плеер показывается как раньше.
         """
         if self._disk_mode:
-            return bool(self._disk_track_active)
+            return self._disk_player_visible()
         if self.search_overlay.isVisible():
             return self._echo_player_visible()
         if self.likes_overlay.isVisible():

@@ -3883,6 +3883,7 @@ class MainPage(QWidget):
         self._disk_position = 0
         self._disk_duration = 0
         self._disk_track_index = -1
+        self._disk_track_restored = False
         self._local_orbit_tracks: list = []
         self._local_orbit_index = -1
         self._local_orbit_active = False
@@ -4495,6 +4496,7 @@ class MainPage(QWidget):
         self._likes_focused_track_id = None
         self._disk_focused_track_id = None
         self._disk_track_index = -1
+        self._disk_track_restored = False
         self._likes_shuffle = False
         self._likes_shuffle_pool = []
         self._likes_shuffle_queue = []
@@ -5003,6 +5005,10 @@ class MainPage(QWidget):
                 if self._disk_track is None:
                     self._restore_saved_disk_track()
                 if self._local_orbit_active:
+                    orbit_was_playing = bool(
+                        self._player_context == "local"
+                        and self.player.is_playing
+                    )
                     self._park_local_orbit()
                     if (
                         self._disk_track is None
@@ -5012,17 +5018,38 @@ class MainPage(QWidget):
                         # в «Проводнике»: показываем в плеере трек,
                         # с которого она началась.
                         self._disk_track = self._local_track
+                        self._disk_track_restored = not orbit_was_playing
                         self._disk_position = self._local_position
                         self._disk_duration = self._local_duration
-                    if self._disk_track is not None:
+                    if self._disk_track is not None and (
+                        not self._disk_track_restored or orbit_was_playing
+                    ):
                         self._restore_disk_ui()
-                elif previous != "disk" and self._disk_track is not None:
+                elif (
+                    previous != "disk"
+                    and self._disk_track is not None
+                    and (
+                        not self._disk_track_restored
+                        or self.player.is_playing
+                    )
+                ):
                     if self.player.is_playing:
                         self.player.pause()
                     self._restore_disk_ui()
             # В «Проводнике» без выбранного трека нижний плеер и его
             # ручные кнопки (таймер, скорость, повтор) должны быть скрыты.
-            self.radio_page.set_disk_track_active(self._disk_track is not None)
+            # Восстановленный при запуске трек ещё не выбран пользователем.
+            disk_active = bool(
+                (
+                    self._disk_track is not None
+                    and not self._disk_track_restored
+                )
+                or (
+                    self.player.is_playing
+                    and self._player_context == "disk"
+                )
+            )
+            self.radio_page.set_disk_track_active(disk_active)
             self._update_header()
             return
         if mode == "likes":
@@ -5358,14 +5385,13 @@ class MainPage(QWidget):
             self.settings.disk_saved_at = 0
             return
         self._disk_track = track
+        self._disk_track_restored = True
         duration = _timeline_duration_for(track)
         self._disk_duration = duration
         position = saved_position
         if duration > 0:
             position = min(position, duration)
         self._disk_position = position
-        if self._mode == "disk":
-            self._restore_disk_ui()
 
     def _on_disk_scan_started(self) -> None:
         self.radio_page.set_disk_ready(False)
@@ -9289,6 +9315,7 @@ class MainPage(QWidget):
     ) -> None:
         if track is None:
             return
+        self._disk_track_restored = False
         broken = getattr(self, "_broken_paths", None)
         if broken is not None:
             broken.discard(_track_path_key(track))

@@ -1749,7 +1749,7 @@ class DiskPage(QWidget):
         self._pending_bookmark_tracks: set[str] = set()
         self._pending_bookmark_albums: set[str] = set()
         self._pending_bookmark_artists: set[str] = set()
-        self._tracks_view_visible = True
+        self._tracks_view_visible = False
         self._nav_restored = False
         self._scanning = False
         self._scan_generation = 0
