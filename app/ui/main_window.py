@@ -4499,6 +4499,30 @@ def _track_folder_key(track) -> str:  # noqa: ANN001
         return ""
 
 
+def _same_local_track(first, second) -> bool:  # noqa: ANN001
+    """Один и тот же локальный файл (с учётом CUE-сегмента)."""
+    if first is None or second is None:
+        return False
+    path_a = _track_path_key(first)
+    path_b = _track_path_key(second)
+    if path_a and path_b:
+        if path_a != path_b:
+            return False
+        cue_a = bool(getattr(first, "is_cue_segment", False))
+        cue_b = bool(getattr(second, "is_cue_segment", False))
+        if cue_a != cue_b:
+            return False
+        if cue_a:
+            return int(
+                getattr(first, "cue_start_ms", 0) or 0
+            ) == int(getattr(second, "cue_start_ms", 0) or 0)
+        return True
+    try:
+        return int(first.id) == int(second.id)
+    except (AttributeError, TypeError, ValueError):
+        return first is second
+
+
 def _scanned_track_signature(track) -> tuple:  # noqa: ANN001
     artists = getattr(track, "artists", None) or []
     albums = getattr(track, "albums", None) or []
@@ -11130,6 +11154,32 @@ class MainPage(QWidget):
         track = self._local_track or self._current
         if track is None:
             return
+        audio_track = getattr(self, "_audio_track", None)
+        if (
+            getattr(self, "_local_orbit_active", False)
+            and self._player_context == "disk"
+            and getattr(self.player, "has_source", False)
+            and audio_track is not None
+            and (
+                _same_local_track(track, audio_track)
+                or _same_local_track(self._current, audio_track)
+            )
+        ):
+            # В «Проводнике» продолжили тот же локальный трек, который
+            # закреплён в орбите. Не показываем его на паузе и не запускаем
+            # заново — забираем уже звучащий источник в локальную орбиту.
+            queue = list(getattr(self, "_local_orbit_tracks", None) or ())
+            for item in queue:
+                if _same_local_track(item, audio_track):
+                    track = item
+                    break
+            self._local_track = track
+            self._audio_track = track
+            self._audio_context = "local"
+            self._player_context = "local"
+            self._current = track
+            if queue:
+                self._local_orbit_index = self._find_index(queue, track)
         if self._player_context == "local" and self.player.has_source:
             self._local_position = max(0, int(self.player.position))
             duration = int(self.player.duration or 0)
