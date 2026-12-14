@@ -8826,6 +8826,7 @@ class MainPage(QWidget):
         self._likes_shuffle_pool = []
         self._likes_shuffle_queue = []
         self._likes_shuffle_index = -1
+        self._repeat = False
 
     def _sync_orbit_repeat_ui(self) -> None:
         radio = getattr(self, "radio_page", None)
