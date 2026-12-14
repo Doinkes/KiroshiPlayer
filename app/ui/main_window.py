@@ -4806,6 +4806,13 @@ class MainPage(QWidget):
         self._wave_station = WAVE_STATION
         self._restore_track_id = 0
         self._restore_position = 0
+        self._restore_stars_orbit = False
+        self._restore_stars_orbit_mode = "off"
+        self._restore_stars_orbit_tracks: list[Track] = []
+        self._restore_stars_orbit_fetching = False
+        self._restore_likes_track_id = 0
+        self._restore_likes_position = 0
+        self._restore_likes_fetching = False
         self._restore_generation = 0
         self._closing = False
         self._recovering = 0
@@ -5424,6 +5431,15 @@ class MainPage(QWidget):
         self._seed_play_next = False
         self._seed_request += 1
         self._wave_station = WAVE_STATION
+        self._restore_track_id = 0
+        self._restore_position = 0
+        self._restore_stars_orbit = False
+        self._restore_stars_orbit_mode = "off"
+        self._restore_stars_orbit_tracks = []
+        self._restore_stars_orbit_fetching = False
+        self._restore_likes_track_id = 0
+        self._restore_likes_position = 0
+        self._restore_likes_fetching = False
         self.radio_page.set_seed_wave(None)
         self.radio_page.set_pinned_waves([], 0)
         self._loading_track_id = None
@@ -5550,6 +5566,8 @@ class MainPage(QWidget):
             self.settings.wave_seed_title = ""
             self.settings.wave_mode = "track"
             self.settings.wave_artist_id = 0
+            self.settings.stars_orbit_active = False
+            self.settings.stars_orbit_mode = "off"
         saved_at = self.settings.wave_saved_at
         if (
             self.settings.remember_position
@@ -5599,12 +5617,39 @@ class MainPage(QWidget):
                 else:
                     self._wave_station = f"track:{seed_id}"
                     self.radio_page.set_seed_wave_title(title or None)
+        if (
+            not self.offline
+            and same_account
+            and self.settings.stars_orbit_active
+            and self._restore_track_id
+        ):
+            mode = self.settings.stars_orbit_mode
+            if mode not in {"off", "track", "shuffle"}:
+                mode = "shuffle"
+            self._restore_stars_orbit = True
+            self._restore_stars_orbit_mode = mode
+        likes_saved_at = self.settings.likes_saved_at
+        if (
+            self.settings.remember_position
+            and same_account
+            and self.settings.likes_track_id
+            and likes_saved_at > 0
+            and time.time() - likes_saved_at <= 24 * 3600
+            and (
+                not self.settings.likes_uid
+                or not self._account_uid
+                or self.settings.likes_uid == self._account_uid
+            )
+        ):
+            self._restore_likes_track_id = self.settings.likes_track_id
+            self._restore_likes_position = self.settings.likes_position
         self._pending_local_orbit_restore = self._local_orbit_session_saved()
         if self._pending_local_orbit_restore:
             # Последним звучал локальный трек из «Орбиты - Проводник»:
             # восстанавливаем его вместо онлайн-орбиты.
             self._restore_track_id = 0
             self._restore_position = 0
+            self._restore_stars_orbit = False
             self._autoplay_after_load = False
         self.radio_page.set_profile(profile)
         self._apply_cached_avatar()
@@ -5628,7 +5673,10 @@ class MainPage(QWidget):
             not self._pending_local_orbit_restore
             and not self._local_orbit_active
         ):
-            self._load_wave(reset=True)
+            if self._restore_stars_orbit:
+                self._begin_stars_orbit_restore()
+            else:
+                self._load_wave(reset=True)
         if self.offline:
             self._load_offline_likes_async()
         else:
@@ -6400,6 +6448,7 @@ class MainPage(QWidget):
         self._likes_track = self._current
         if self._player_context == "likes" and self.player.has_source:
             self._likes_position = max(0, int(self.player.position))
+        self.save_playback_state()
 
     def _save_disk_state(self) -> None:
         if self._play_context != "disk" or self._current is None:
@@ -8218,6 +8267,10 @@ class MainPage(QWidget):
         self._likes_all_loading = False
         self._likes_all_loaded = True
         self._likes_all_tracks = list(tracks or [])
+        if self._restore_stars_orbit:
+            self._restore_stars_orbit_from_tracks(self._likes_all_tracks)
+        if self._restore_likes_track_id:
+            self._maybe_restore_likes_track(self._likes_all_tracks)
         if self._mode == "likes":
             self._finish_likes_render()
         else:
@@ -8317,6 +8370,10 @@ class MainPage(QWidget):
         if self._current is not None and self._play_context == "likes":
             self.likes_page.list.set_playing(int(self._current.id))
             self.likes_page.list.set_play_state(self.player.is_playing)
+        if self._restore_stars_orbit:
+            self._restore_stars_orbit_from_tracks(tracks)
+        if self._restore_likes_track_id:
+            self._maybe_restore_likes_track(tracks)
         if self._mode == "likes":
             self._finish_likes_render()
         else:
@@ -8378,7 +8435,11 @@ class MainPage(QWidget):
             self.radio_page.set_liked(self._is_liked(int(track.id)))
         self._update_header()
         self._refresh_download_menu_states()
-        if self._mode == "likes" or self._feed_wanted:
+        if (
+            self._mode == "likes"
+            or self._feed_wanted
+            or self._restore_stars_orbit
+        ):
             self._feed_wanted = False
             if not self._likes_started:
                 self._load_likes(reset=True)
@@ -8401,6 +8462,7 @@ class MainPage(QWidget):
                 self.likes_page.show_loading("Загружаем «Звёзды»…")
                 return
             self._likes_started = True
+            self._abort_stars_orbit_restore()
             self.likes_page.show_empty(
                 "В «Звёздах» нет треков",
                 "Ставьте ♥ на треках — они появятся здесь.",
@@ -8455,6 +8517,14 @@ class MainPage(QWidget):
         self._likes_started = True
         self.likes_page.set_more(len(self._like_ids) > self._likes_offset)
         self._update_header()
+        if self._restore_stars_orbit:
+            self._restore_stars_orbit_from_tracks(
+                list(self.likes_page.list.tracks)
+            )
+        if self._restore_likes_track_id:
+            self._maybe_restore_likes_track(
+                list(self.likes_page.list.tracks)
+            )
         if reset:
             self._scan_downloads()
         if self._autoplay_after_load:
@@ -8480,6 +8550,10 @@ class MainPage(QWidget):
                 )
             self._finish_likes_render()
         else:
+            self._abort_stars_orbit_restore()
+            if self._restore_likes_track_id:
+                self._restore_likes_track_id = 0
+                self._restore_likes_position = 0
             self.likes_page.show_empty(
                 "В «Звёздах» нет треков",
                 "Ставьте ♥ на треках — они появятся здесь.",
@@ -8487,6 +8561,8 @@ class MainPage(QWidget):
             self._leave_empty_likes()
 
     def _select_likes_if_idle(self) -> None:
+        if self._restore_likes_track_id:
+            return
         if self._likes_track is not None:
             return
         if self._current is not None and self.player.has_source:
@@ -8558,6 +8634,12 @@ class MainPage(QWidget):
         if self._current is not None and self._play_context == "likes":
             self.likes_page.list.set_playing(int(self._current.id))
             self.likes_page.list.set_play_state(self.player.is_playing)
+        if self._restore_stars_orbit:
+            self._restore_stars_orbit_from_tracks(
+                self.likes_page.list.tracks
+            )
+        if self._restore_likes_track_id:
+            self._maybe_restore_likes_track(self.likes_page.list.tracks)
         if self._mode == "likes":
             self._finish_likes_render()
         else:
@@ -8573,6 +8655,7 @@ class MainPage(QWidget):
     def _finish_likes_page_error(self, message: str) -> None:
         self._likes_started = False
         if not self.likes_page.list.tracks:
+            self._abort_stars_orbit_restore()
             if self.offline:
                 self.likes_page.show_empty(
                     "В «Звёздах» нет скачанных треков",
@@ -8827,6 +8910,13 @@ class MainPage(QWidget):
         self._likes_shuffle_queue = []
         self._likes_shuffle_index = -1
         self._repeat = False
+        settings = getattr(self, "settings", None)
+        if settings is not None:
+            try:
+                settings.stars_orbit_active = False
+                settings.stars_orbit_mode = "off"
+            except Exception:  # noqa: BLE001
+                pass
 
     def _sync_orbit_repeat_ui(self) -> None:
         radio = getattr(self, "radio_page", None)
@@ -9360,6 +9450,302 @@ class MainPage(QWidget):
             )
         self._mark_startup_content_ready()
 
+    def _begin_stars_orbit_restore(self) -> None:
+        mode = self._restore_stars_orbit_mode
+        if mode not in {"off", "track", "shuffle"}:
+            mode = "shuffle"
+            self._restore_stars_orbit_mode = mode
+        self._orbit_shuffle_active = mode == "shuffle"
+        self._orbit_shuffle_pool = []
+        self._orbit_shuffle_queue = []
+        self._orbit_shuffle_index = -1
+        self._repeat = mode == "track"
+        self._likes_shuffle = False
+        self._wave_loading = True
+        self._wave_loaded = False
+        self.radio_page.set_seed_wave(None)
+        self.radio_page.set_seed_wave_title("Орбита - Звёзды")
+        self.radio_page.set_local_orbit(False)
+        self.radio_page.set_loading(True, orbit=True)
+        self._sync_orbit_repeat_ui()
+
+    def _restore_stars_orbit_from_tracks(self, tracks) -> None:  # noqa: ANN001
+        if not self._restore_stars_orbit:
+            return
+        unique: list[Track] = []
+        seen: set[int] = set()
+        for track in tracks or []:
+            if track is None:
+                continue
+            try:
+                track_id = int(track.id)
+            except (TypeError, ValueError):
+                continue
+            if track_id in seen:
+                continue
+            seen.add(track_id)
+            unique.append(track)
+        if not unique:
+            return
+        saved_id = int(self._restore_track_id or 0)
+        saved_position = max(0, int(self._restore_position))
+        target = next(
+            (item for item in unique if int(item.id) == saved_id),
+            None,
+        )
+        if target is not None:
+            self._finish_stars_orbit_restore(
+                target, saved_position, unique
+            )
+            return
+        self._restore_stars_orbit_tracks = list(unique)
+        if self._restore_stars_orbit_fetching:
+            return
+        self._restore_stars_orbit_fetching = True
+        generation = self._account_generation
+
+        def done(full) -> None:  # noqa: ANN001
+            self._restore_stars_orbit_fetching = False
+            if (
+                generation != self._account_generation
+                or not self._restore_stars_orbit
+            ):
+                return
+            pool_now = list(self._restore_stars_orbit_tracks)
+            if full is not None:
+                try:
+                    full_id = int(full.id)
+                except (TypeError, ValueError):
+                    full_id = 0
+                if full_id > 0 and all(
+                    int(item.id) != full_id for item in pool_now
+                ):
+                    pool_now.insert(0, full)
+                self._finish_stars_orbit_restore(
+                    full, saved_position, pool_now
+                )
+            elif pool_now:
+                self._finish_stars_orbit_restore(pool_now[0], 0, pool_now)
+
+        def failed(_error) -> None:
+            self._restore_stars_orbit_fetching = False
+            if (
+                generation != self._account_generation
+                or not self._restore_stars_orbit
+            ):
+                return
+            pool_now = list(self._restore_stars_orbit_tracks)
+            if pool_now:
+                self._finish_stars_orbit_restore(pool_now[0], 0, pool_now)
+
+        if self.offline:
+            failed("")
+        else:
+            run_task(
+                self.service.get_track,
+                saved_id,
+                on_done=done,
+                on_error=failed,
+            )
+
+    def _finish_stars_orbit_restore(
+        self, track, position: int, pool  # noqa: ANN001
+    ) -> None:
+        if track is None:
+            return
+        self._restore_stars_orbit = False
+        self._restore_stars_orbit_fetching = False
+        self._restore_stars_orbit_tracks = []
+        self._restore_track_id = 0
+        self._restore_position = 0
+        unique: list[Track] = []
+        seen: set[int] = set()
+        track_id = int(track.id)
+        for item in pool or []:
+            if item is None:
+                continue
+            try:
+                item_id = int(item.id)
+            except (TypeError, ValueError):
+                continue
+            if item_id in seen:
+                continue
+            seen.add(item_id)
+            unique.append(item)
+        if track_id not in seen:
+            unique.insert(0, track)
+            seen.add(track_id)
+        mode = self._restore_stars_orbit_mode
+        if mode not in {"off", "track", "shuffle"}:
+            mode = "shuffle"
+        duration = max(0, int(getattr(track, "duration_ms", 0) or 0))
+        position = max(0, int(position))
+        if duration > 0:
+            position = min(position, max(0, duration - 1000))
+        self._offline_shuffle = False
+        self._orbit_shuffle_pool = list(unique)
+        self._likes_shuffle = False
+        self._likes_shuffle_pool = []
+        self._likes_shuffle_queue = []
+        self._likes_shuffle_index = -1
+        self._repeat = mode == "track"
+        self._orbit_shuffle_active = mode == "shuffle"
+        if mode == "shuffle":
+            rest = [
+                item for item in unique if int(item.id) != track_id
+            ]
+            random.shuffle(rest)
+            queue = [track, *rest]
+            self._orbit_shuffle_queue = queue
+            self._orbit_shuffle_index = 0
+            self._wave_tracks = list(queue)
+        else:
+            self._orbit_shuffle_queue = []
+            self._orbit_shuffle_index = -1
+            self._wave_tracks = list(unique)
+        self._wave_loaded = True
+        self._wave_loading = False
+        self._wave_seed = None
+        self._wave_seed_id = 0
+        self._wave_station = ""
+        self._wave_batch_id = None
+        self.settings.wave_seed_id = 0
+        self.settings.wave_seed_title = ""
+        self.settings.wave_artist_id = 0
+        self.settings.stars_orbit_active = True
+        self.settings.stars_orbit_mode = mode
+        self.settings.wave_mode = (
+            "shuffle" if mode == "shuffle" else "track"
+        )
+        self._wave_track = track
+        self._wave_position = position
+        self._wave_duration = duration
+        self._current = track
+        self._play_context = "wave"
+        self._clear_track_info()
+        self.radio_page.set_seed_wave(None)
+        self.radio_page.set_seed_wave_title("Орбита - Звёзды")
+        self.radio_page.set_local_orbit(False)
+        self.radio_page.set_loading(False)
+        self.radio_page.release_loading()
+        self._set_track_ui(track)
+        self.radio_page.set_duration(duration)
+        self.radio_page.set_position(position)
+        self.radio_page.set_playing(False)
+        self._apply_position_ui(duration, position)
+        self._sync_orbit_repeat_ui()
+        if not self._restore_likes_track_id:
+            self._likes_track = track
+            self._likes_position = position
+            self._likes_duration = duration
+        if self.settings.autoplay_on_start:
+            QTimer.singleShot(
+                0,
+                lambda: self._play_track(
+                    track, context="wave", force=True, start_at=position
+                ),
+            )
+        self._mark_startup_content_ready()
+
+    def _abort_stars_orbit_restore(self) -> None:
+        if (
+            not self._restore_stars_orbit
+            and not self._restore_stars_orbit_fetching
+        ):
+            return
+        self._restore_stars_orbit = False
+        self._restore_stars_orbit_fetching = False
+        self._restore_stars_orbit_tracks = []
+        self._restore_track_id = 0
+        self._restore_position = 0
+        self._orbit_shuffle_active = False
+        self._orbit_shuffle_pool = []
+        self._orbit_shuffle_queue = []
+        self._orbit_shuffle_index = -1
+        self._repeat = False
+        self._wave_loading = False
+        self.settings.stars_orbit_active = False
+        self.settings.stars_orbit_mode = "off"
+        self._load_wave(reset=True)
+
+    def _apply_restored_likes_track(
+        self, track, position: int, saved_id: int | None = None
+    ) -> None:
+        if track is None:
+            return
+        if saved_id is not None and int(track.id) != int(saved_id):
+            return
+        self._restore_likes_track_id = 0
+        self._restore_likes_position = 0
+        self._restore_likes_fetching = False
+        duration = max(0, int(getattr(track, "duration_ms", 0) or 0))
+        position = max(0, int(position))
+        if duration > 0:
+            position = min(position, max(0, duration - 1000))
+        self._likes_track = track
+        self._likes_position = position
+        self._likes_duration = duration
+        if (
+            self._mode == "likes"
+            and not self.player.has_source
+            and not self._restore_stars_orbit
+        ):
+            self.radio_page.set_loading(False)
+            self.radio_page.release_loading()
+            self._restore_likes_ui()
+
+    def _maybe_restore_likes_track(self, tracks=None) -> None:  # noqa: ANN001
+        saved_id = int(self._restore_likes_track_id or 0)
+        if not saved_id:
+            return
+        position = int(self._restore_likes_position or 0)
+        candidates: list = []
+        candidates.extend(tracks or [])
+        candidates.extend(self._likes_all_tracks)
+        candidates.extend(self.likes_page.list.tracks)
+        target = None
+        for item in candidates:
+            if item is not None and int(item.id) == saved_id:
+                target = item
+                break
+        if target is not None:
+            self._apply_restored_likes_track(target, position, saved_id)
+            return
+        if self._restore_likes_fetching:
+            return
+        self._restore_likes_fetching = True
+        generation = self._account_generation
+
+        def done(full) -> None:  # noqa: ANN001
+            self._restore_likes_fetching = False
+            if generation != self._account_generation:
+                return
+            if int(self._restore_likes_track_id or 0) != saved_id:
+                return
+            if full is None:
+                self._restore_likes_track_id = 0
+                self._restore_likes_position = 0
+                return
+            self._apply_restored_likes_track(full, position, saved_id)
+
+        def failed(_error) -> None:
+            self._restore_likes_fetching = False
+            if generation != self._account_generation:
+                return
+            if int(self._restore_likes_track_id or 0) == saved_id:
+                self._restore_likes_track_id = 0
+                self._restore_likes_position = 0
+
+        if self.offline:
+            failed("")
+        else:
+            run_task(
+                self.service.get_track,
+                saved_id,
+                on_done=done,
+                on_error=failed,
+            )
+
     def _fallback_first_track(self) -> None:
         if self._current is not None or not self._wave_tracks:
             return
@@ -9533,6 +9919,9 @@ class MainPage(QWidget):
         self.settings.wave_seed_id = 0
         self.settings.wave_seed_title = ""
         self.settings.wave_mode = "shuffle"
+        self.settings.wave_uid = getattr(self, "_account_uid", "")
+        self.settings.stars_orbit_active = True
+        self.settings.stars_orbit_mode = "shuffle"
         first = self._orbit_shuffle_queue[0]
         self._wave_track = first
         self._wave_position = 0
@@ -10523,6 +10912,23 @@ class MainPage(QWidget):
                             settings.wave_mode = "track"
                         except Exception:  # noqa: BLE001
                             pass
+            settings = getattr(self, "settings", None)
+            if settings is not None and not offline:
+                has_stars_orbit = bool(
+                    getattr(self, "_orbit_shuffle_pool", None)
+                    or getattr(self, "_orbit_shuffle_active", False)
+                    or getattr(settings, "stars_orbit_active", False)
+                )
+                if has_stars_orbit:
+                    try:
+                        settings.stars_orbit_active = True
+                        settings.stars_orbit_mode = (
+                            mode
+                            if mode in {"off", "track", "shuffle"}
+                            else "off"
+                        )
+                    except Exception:  # noqa: BLE001
+                        pass
             if mode == "shuffle":
                 self._toast("Перемешивание орбиты включено")
             elif was_shuffle:
@@ -12156,7 +12562,9 @@ class MainPage(QWidget):
             self._wave_feedback_started(track)
 
     def _wave_feedback_started(self, track: Track) -> None:
-        if self._orbit_shuffle_active:
+        if self._orbit_shuffle_active or getattr(
+            self, "_orbit_shuffle_pool", None
+        ):
             self._wave_track = track
         elif not self.offline:
             if not self._wave_radio_sent:
@@ -12594,6 +13002,12 @@ class MainPage(QWidget):
         if self._orbit_shuffle_active and self._play_context == "wave":
             self._advance_orbit_shuffle(True, background=background)
             return
+        if (
+            self._play_context == "wave"
+            and getattr(self, "_orbit_shuffle_pool", None)
+        ):
+            self._advance_orbit_ordered(True, background=background)
+            return
         if self._play_context == "likes" and self._likes_shuffle:
             self._advance_likes_shuffle(True, background=background)
             return
@@ -12733,6 +13147,12 @@ class MainPage(QWidget):
             self._current = self._audio_track
         if self._orbit_shuffle_active and self._play_context == "wave":
             self._advance_orbit_shuffle(False, background=background)
+            return
+        if (
+            self._play_context == "wave"
+            and getattr(self, "_orbit_shuffle_pool", None)
+        ):
+            self._advance_orbit_ordered(False, background=background)
             return
         if self._play_context == "likes" and self._likes_shuffle:
             self._advance_likes_shuffle(False, background=background)
@@ -14781,6 +15201,20 @@ class MainPage(QWidget):
         if context == "local":
             self._save_local_orbit_session(track)
             return
+        if context == "likes":
+            position = max(0, int(self._likes_position))
+            if (
+                self._player_context == "likes"
+                and self.player.has_source
+                and self._audio_track is not None
+                and int(self._audio_track.id) == int(track.id)
+            ):
+                position = max(0, int(self.player.position))
+            self.settings.likes_track_id = int(track.id)
+            self.settings.likes_position = position
+            self.settings.likes_saved_at = time.time()
+            self.settings.likes_uid = self._account_uid
+            return
         if context != "wave":
             return
         position = self._wave_position
@@ -14791,6 +15225,21 @@ class MainPage(QWidget):
         self.settings.wave_position = position
         self.settings.wave_saved_at = time.time()
         self.settings.wave_uid = self._account_uid
+        if not self.offline and (
+            self._orbit_shuffle_active
+            or getattr(self, "_orbit_shuffle_pool", None)
+        ):
+            self.settings.likes_track_id = int(track.id)
+            self.settings.likes_position = position
+            self.settings.likes_saved_at = time.time()
+            self.settings.likes_uid = self._account_uid
+            self.settings.stars_orbit_active = True
+            orbit_mode = self._orbit_repeat_mode()
+            self.settings.stars_orbit_mode = (
+                orbit_mode
+                if orbit_mode in {"off", "track", "shuffle"}
+                else "off"
+            )
 
     def _save_local_orbit_session(self, track=None) -> None:  # noqa: ANN001
         if not self._local_orbit_active:

@@ -108,6 +108,12 @@ class Settings:
         "wave_position": 0,
         "wave_saved_at": 0,
         "wave_uid": "",
+        "likes_track_id": 0,
+        "likes_position": 0,
+        "likes_saved_at": 0,
+        "likes_uid": "",
+        "stars_orbit_active": False,
+        "stars_orbit_mode": "off",
         "disk_track_path": "",
         "disk_position": 0,
         "disk_saved_at": 0,
@@ -383,6 +389,68 @@ class Settings:
     @wave_uid.setter
     def wave_uid(self, value: str) -> None:
         self.set("wave_uid", (value or "").strip()[:64])
+
+    @property
+    def likes_track_id(self) -> int:
+        try:
+            return max(0, int(self._data.get("likes_track_id") or 0))
+        except (TypeError, ValueError):
+            return 0
+
+    @likes_track_id.setter
+    def likes_track_id(self, value: int) -> None:
+        self.set("likes_track_id", max(0, int(value)))
+
+    @property
+    def likes_position(self) -> int:
+        try:
+            return max(0, int(self._data.get("likes_position") or 0))
+        except (TypeError, ValueError):
+            return 0
+
+    @likes_position.setter
+    def likes_position(self, value: int) -> None:
+        self.set("likes_position", max(0, int(value)))
+
+    @property
+    def likes_saved_at(self) -> float:
+        try:
+            return max(0.0, float(self._data.get("likes_saved_at") or 0))
+        except (TypeError, ValueError):
+            return 0.0
+
+    @likes_saved_at.setter
+    def likes_saved_at(self, value: float) -> None:
+        self.set("likes_saved_at", max(0.0, float(value)))
+
+    @property
+    def likes_uid(self) -> str:
+        value = self._data.get("likes_uid")
+        return value.strip() if isinstance(value, str) else ""
+
+    @likes_uid.setter
+    def likes_uid(self, value: str) -> None:
+        self.set("likes_uid", (value or "").strip()[:64])
+
+    @property
+    def stars_orbit_active(self) -> bool:
+        return bool(self._data.get("stars_orbit_active", False))
+
+    @stars_orbit_active.setter
+    def stars_orbit_active(self, value: bool) -> None:
+        self.set("stars_orbit_active", bool(value))
+
+    @property
+    def stars_orbit_mode(self) -> str:
+        value = self._data.get("stars_orbit_mode")
+        if value in {"off", "track", "shuffle"}:
+            return str(value)
+        return "off"
+
+    @stars_orbit_mode.setter
+    def stars_orbit_mode(self, value: str) -> None:
+        mode = value if value in {"off", "track", "shuffle"} else "off"
+        self.set("stars_orbit_mode", mode)
 
     @property
     def disk_track_path(self) -> str:
@@ -762,6 +830,11 @@ class Settings:
         self._data["wave_track_id"] = 0
         self._data["wave_position"] = 0
         self._data["wave_saved_at"] = 0
+        self._data["likes_track_id"] = 0
+        self._data["likes_position"] = 0
+        self._data["likes_saved_at"] = 0
+        self._data["stars_orbit_active"] = False
+        self._data["stars_orbit_mode"] = "off"
         self._data["disk_track_path"] = ""
         self._data["disk_position"] = 0
         self._data["disk_saved_at"] = 0
