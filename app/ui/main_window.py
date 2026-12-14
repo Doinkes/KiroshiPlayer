@@ -3318,7 +3318,7 @@ class TrackPage(QWidget):
         )
         clear_bookmarks.triggered.connect(self.clearBookmarksRequested.emit)
         menu.addSeparator()
-        shuffle_orbit = menu.addAction("?????????? ??? ? ??????")
+        shuffle_orbit = menu.addAction("Перемешать всё в орбите")
         shuffle_orbit.setEnabled(
             bool(
                 self._group_tracks
