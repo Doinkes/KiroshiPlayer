@@ -14001,20 +14001,24 @@ class MainWindow(QMainWindow):
     def _reveal_startup(self) -> None:
         if not self._deferred_show or self._startup_revealed:
             return
-        page = self.main_page
-        if page._mode == "disk":
-            pending = getattr(
-                page.disk_page, "_focus_pending_until", 0.0
-            )
-            if time.monotonic() < pending:
-                # Не показываем кадр, пока «Проводник» ещё
-                # доводит фокус на сохранённый трек.
-                QTimer.singleShot(50, self._reveal_startup)
-                return
         self._startup_revealed = True
         if self._start_minimized:
             return
         logger.info("startup: показываем готовое окно")
+        page = self.main_page
+        if page._mode == "disk":
+            # Пока окно скрыто, раскладка ещё не финальная. Показываем
+            # его без перерисовки, доводим фокус на трек и только потом
+            # открываем готовый кадр — без рывка после появления.
+            self.setUpdatesEnabled(False)
+            try:
+                self.show()
+                self.raise_()
+                page.disk_page.settle_pending_focus(instant=True)
+            finally:
+                self.setUpdatesEnabled(True)
+            self.repaint()
+            return
         self.show()
         self.raise_()
         # Первый кадр рисуем сразу целиком, без «дорисовывания» на глазах.
@@ -14271,7 +14275,17 @@ class MainWindow(QMainWindow):
 
     def _restore_from_tray(self) -> None:
         self._hide_tray_mini()
-        self.showNormal()
+        page = getattr(self, "main_page", None)
+        if page is not None and page._mode == "disk":
+            self.setUpdatesEnabled(False)
+            try:
+                self.showNormal()
+                page.disk_page.settle_pending_focus(instant=True)
+            finally:
+                self.setUpdatesEnabled(True)
+            self.repaint()
+        else:
+            self.showNormal()
         self.raise_()
         self.activateWindow()
 

@@ -534,6 +534,7 @@ class DiskGrid(QWidget):
         self._scroll_anim.setDuration(280)
         self._scroll_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._scroll_anim.valueChanged.connect(self._apply_scroll_anim)
+        self._anchor_token = 0
         self._layout_timer = QTimer(self)
         self._layout_timer.setSingleShot(True)
         self._layout_timer.setInterval(30)
@@ -686,6 +687,16 @@ class DiskGrid(QWidget):
         if bar is not None:
             bar.setValue(int(value))
 
+    def prepare_for_focus(self) -> None:
+        """Фиксирует раскладку сетки перед центрированием плитки."""
+        self._layout_timer.stop()
+        self._scroll_anim.stop()
+        if not self._embedded:
+            self._wheel_scroller.stop()
+        if self.scroll is not None:
+            self._relayout(force=True)
+        self._anchor_token += 1
+
     def scroll_to_index(
         self, index: int, animated: bool | None = True
     ) -> None:
@@ -694,6 +705,9 @@ class DiskGrid(QWidget):
         bar = self._scroll_bar()
         if bar is None:
             return
+        # Отменяем отложенное восстановление якоря: фокус должен
+        # остаться на выбранной плитке.
+        self._anchor_token += 1
         index = max(0, min(len(self._entries) - 1, int(index)))
         row = index // max(1, self._columns)
         viewport = self._viewport_height()
@@ -777,8 +791,12 @@ class DiskGrid(QWidget):
 
     def _restore_anchor(self, anchor: tuple[int, float]) -> None:
         index, offset = anchor
+        self._anchor_token += 1
+        token = self._anchor_token
 
         def apply() -> None:
+            if token != self._anchor_token:
+                return
             if index >= len(self._entries):
                 return
             viewport_height = max(
@@ -1470,14 +1488,21 @@ class DiskBookmarksView(QWidget):
             section.sync_bookmarks(flags[offset : offset + count])
             offset += count
 
-    def scroll_to_track(self, track_id: int) -> None:
+    def prepare_for_focus(self) -> None:
+        """Отменяет отложенное восстановление скролла перед фокусом."""
+        self._scroll_restore_timer.stop()
+        self._scroll_restore_left = 0
+        self._restoring_scroll = False
+
+    def scroll_to_track(self, track_id: int) -> bool:
         for section in self._sections:
             for tile, entry in zip(
                 section._tiles, section.entries, strict=False
             ):
                 if DiskGrid._entry_contains(entry, track_id):
                     self.scroll.ensureWidgetVisible(tile, 0, 60)
-                    return
+                    return True
+        return False
 
 
 class SearchSection(QWidget):
@@ -1714,12 +1739,19 @@ class DiskSearchView(QWidget):
             section.sync_bookmarks(flags[offset : offset + count])
             offset += count
 
-    def scroll_to_track(self, track_id: int) -> None:
+    def prepare_for_focus(self) -> None:
+        """Отменяет отложенное восстановление скролла перед фокусом."""
+        self._scroll_restore_timer.stop()
+        self._scroll_restore_left = 0
+        self._restoring_scroll = False
+
+    def scroll_to_track(self, track_id: int) -> bool:
         for section in self._sections:
             for index, entry in enumerate(section.entries):
                 if DiskGrid._entry_contains(entry, track_id):
                     section.grid.scroll_to_index(index, animated=False)
-                    return
+                    return True
+        return False
 
 
 class DiskPage(QWidget):
@@ -1769,7 +1801,12 @@ class DiskPage(QWidget):
         self._pending_search_show: tuple[int, str] | None = None
         self._busy_pending: tuple[int, str] | None = None
         self._freeze_release_token = 0
-        self._focus_pending_until = 0.0
+        self._pending_focus_id: int | None = None
+        self._pending_focus_animated: bool | None = False
+        self._focus_apply_timer = QTimer(self)
+        self._focus_apply_timer.setSingleShot(True)
+        self._focus_apply_timer.setInterval(0)
+        self._focus_apply_timer.timeout.connect(self._apply_pending_focus)
         self._busy_delay = QTimer(self)
         self._busy_delay.setSingleShot(True)
         self._busy_delay.setInterval(220)
@@ -2024,49 +2061,115 @@ class DiskPage(QWidget):
 
     def center_track(
         self, track_id: int, animated: bool | None = True
-    ) -> None:
+    ) -> bool:
         track_id = int(track_id)
         widget = self.content_stack.currentWidget()
         if widget is self.list_widget:
-            self.list_widget.scroll_to_track(
-                track_id, animated=animated
+            return bool(
+                self.list_widget.scroll_to_track(
+                    track_id, animated=animated
+                )
             )
-            return
         if widget is self.bookmarks_view:
-            self.bookmarks_view.scroll_to_track(track_id)
-            return
+            return bool(self.bookmarks_view.scroll_to_track(track_id))
         if widget is self.search_view:
-            self.search_view.scroll_to_track(track_id)
-            return
+            return bool(self.search_view.scroll_to_track(track_id))
         if not isinstance(widget, DiskViewPage):
-            return
+            return False
         entries = widget.grid.entries
         for index, entry in enumerate(entries):
             if entry.track_id == track_id:
                 widget.grid.scroll_to_index(
                     index, animated=animated
                 )
-                return
+                return True
             tracks = entry.tracks or []
             if any(int(track.id) == track_id for track in tracks):
                 widget.grid.scroll_to_index(
                     index, animated=animated
                 )
-                return
+                return True
+        return False
+
+    def has_pending_focus(self) -> bool:
+        """Есть ли ещё не применённый фокус на трек."""
+        return self._pending_focus_id is not None
+
+    def _schedule_pending_focus_apply(self, delay: int = 0) -> None:
+        if self._pending_focus_id is None:
+            return
+        self._focus_apply_timer.start(max(0, int(delay)))
+
+    def _request_focus(
+        self, track_id: int, animated: bool | None = True
+    ) -> None:
+        self._pending_focus_id = int(track_id)
+        self._pending_focus_animated = animated
+        self._schedule_pending_focus_apply(0)
+
+    def _view_is_building(self) -> bool:
+        if self._scanning or self._busy_pending is not None:
+            return True
+        return self.stack.currentWidget() is self.scan_page
+
+    def _prepare_view_for_focus(self, widget) -> None:  # noqa: ANN001
+        prepare = getattr(widget, "prepare_for_focus", None)
+        if callable(prepare):
+            prepare()
+        elif isinstance(widget, DiskViewPage):
+            widget.grid.prepare_for_focus()
+
+    def _finish_view_focus(
+        self, widget, animated: bool | None  # noqa: ANN001
+    ) -> None:
+        if animated:
+            return
+        if widget is self.list_widget:
+            self.list_widget.prepare_visible()
+        elif isinstance(widget, DiskViewPage):
+            widget.grid.prepare_visible()
+
+    def _apply_pending_focus(self, instant: bool = False) -> bool:
+        track_id = self._pending_focus_id
+        if track_id is None:
+            return True
+        if not self.isVisible():
+            # Дождёмся showEvent: скрытый виджет ещё не имеет
+            # окончательной геометрии для центрирования.
+            return False
+        if self._view_is_building():
+            self._schedule_pending_focus_apply(30)
+            return False
+        if self.stack.currentWidget() is self.empty_page:
+            self._pending_focus_id = None
+            self._pending_focus_animated = False
+            return True
+        if self.stack.currentWidget() is not self.content_page:
+            self._schedule_pending_focus_apply(30)
+            return False
+        widget = self.content_stack.currentWidget()
+        self._prepare_view_for_focus(widget)
+        animated = False if instant else self._pending_focus_animated
+        found = bool(self.center_track(track_id, animated=animated))
+        if not found:
+            # Трека нет в текущем представлении — фокусировать нечего.
+            self._pending_focus_id = None
+            self._pending_focus_animated = False
+            return True
+        self._finish_view_focus(widget, animated)
+        self._pending_focus_id = None
+        self._pending_focus_animated = False
+        return True
+
+    def settle_pending_focus(self, instant: bool = True) -> bool:
+        """Применяет отложенный фокус после окончательной раскладки."""
+        self._focus_apply_timer.stop()
+        return self._apply_pending_focus(instant=instant)
 
     def _schedule_center_current(self, animated: bool = True) -> None:
         if self._current_id is None:
             return
-        track_id = int(self._current_id)
-        self._focus_pending_until = time.monotonic() + 0.12
-        QTimer.singleShot(
-            0,
-            lambda: self.center_track(track_id, animated=animated),
-        )
-        QTimer.singleShot(
-            80,
-            lambda: self.center_track(track_id, animated=animated),
-        )
+        self._request_focus(int(self._current_id), animated=animated)
 
     def _focus_playing_track(self, animated: bool = True) -> None:
         if self._current_id is not None and self._playing:
@@ -2079,19 +2182,7 @@ class DiskPage(QWidget):
             return
         # Не переключаем вид: текущий трек должен подсвечиваться
         # и находиться в том режиме, который выбрал пользователь.
-        self._focus_pending_until = time.monotonic() + 0.12
-        QTimer.singleShot(
-            0,
-            lambda value=track_id: self.center_track(
-                value, animated=animated
-            ),
-        )
-        QTimer.singleShot(
-            80,
-            lambda value=track_id: self.center_track(
-                value, animated=animated
-            ),
-        )
+        self._request_focus(int(track_id), animated=animated)
 
     def _group_for_track(
         self, mode: str, track: DiskTrack
@@ -3653,6 +3744,8 @@ class DiskPage(QWidget):
             return True
         if current is not self.content_page:
             return False
+        if self.has_pending_focus():
+            return False
         widget = self.content_stack.currentWidget()
         if widget is self.list_widget:
             if (
@@ -3660,7 +3753,11 @@ class DiskPage(QWidget):
                 == QAbstractAnimation.State.Running
             ):
                 return False
+            if self.list_widget._materialize_timer.isActive():
+                return False
         if isinstance(widget, DiskViewPage):
+            if widget.grid._layout_timer.isActive():
+                return False
             if widget.grid._materialize_timer.isActive():
                 return False
             if (
@@ -3669,8 +3766,6 @@ class DiskPage(QWidget):
             ):
                 return False
         if self._view_freeze.isVisible():
-            return False
-        if time.monotonic() < self._focus_pending_until:
             return False
         return True
 
@@ -4544,7 +4639,9 @@ class DiskPage(QWidget):
     def _reset_library_state(self) -> None:
         self._build_token += 1
         self._release_view_freeze()
-        self._focus_pending_until = 0.0
+        self._pending_focus_id = None
+        self._pending_focus_animated = False
+        self._focus_apply_timer.stop()
         self._nav_restored = False
         self.busy.stop()
         self._nav_stack.clear()
@@ -4572,8 +4669,12 @@ class DiskPage(QWidget):
             self._view_freeze.setGeometry(self.content_page.rect())
             self._view_freeze.raise_()
         self._place_top_buttons()
+        if self.has_pending_focus():
+            self._schedule_pending_focus_apply(0)
 
     def showEvent(self, event) -> None:  # noqa: N802, ANN001
         super().showEvent(event)
         self._place_top_buttons()
         self._top_timer.start()
+        if self.has_pending_focus():
+            self._schedule_pending_focus_apply(0)

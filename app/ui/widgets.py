@@ -3202,15 +3202,35 @@ class TrackList(QListWidget):
     def _apply_scroll_anim(self, value) -> None:  # noqa: ANN001
         self.verticalScrollBar().setValue(int(value))
 
+    def prepare_for_focus(self) -> None:
+        """Фиксирует раскладку списка перед центрированием трека."""
+        self._resize_idle_timer.stop()
+        self._resize_anchor = None
+        self._resizing = False
+        self._finish_resize()
+
+    def prepare_visible(self) -> None:
+        """Достраивает все видимые строки списка до показа."""
+        self._materialize_timer.stop()
+        for _ in range(128):
+            before = len(self._rows)
+            self._materialize_visible()
+            self._materialize_timer.stop()
+            if len(self._rows) == before:
+                break
+
     def scroll_to_track(
         self, track_id: int, animated: bool | None = True
-    ) -> None:
+    ) -> bool:
         item = self._items.get(int(track_id))
         if item is None:
-            return
+            return False
+        # Программный фокус важнее отложенного восстановления якоря
+        # после ресайза/показа окна.
+        self._resize_anchor = None
         bar = self.verticalScrollBar()
         if bar.maximum() <= 0:
-            return
+            return True
         rect = self.visualItemRect(item)
         target = bar.value() + rect.center().y() - self.viewport().height() // 2
         target = max(bar.minimum(), min(bar.maximum(), target))
@@ -3222,16 +3242,17 @@ class TrackList(QListWidget):
             self._scroll_anim.state() == QAbstractAnimation.State.Running
             and abs(float(self._scroll_anim.endValue()) - target) < 2
         ):
-            return
+            return True
         self._scroll_anim.stop()
         if hasattr(self, "_wheel_scroller"):
             self._wheel_scroller.stop()
         if not animated or abs(target - bar.value()) < 2:
             bar.setValue(target)
-            return
+            return True
         self._scroll_anim.setStartValue(bar.value())
         self._scroll_anim.setEndValue(target)
         self._scroll_anim.start()
+        return True
 
     def set_loading(self, track_id: int | None, loading: bool) -> None:
         if track_id is None:
