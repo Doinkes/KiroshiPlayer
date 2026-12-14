@@ -4622,9 +4622,16 @@ def _track_source_available(track) -> bool:  # noqa: ANN001
 
 def _shuffle_in_likes_view_for(page: QWidget) -> bool:
     """Перемешанная из «Звёзд» орбита показана во вкладке «Звёзды»."""
+    orbit_active = bool(
+        getattr(page, "_orbit_shuffle_active", False)
+        or (
+            getattr(page, "offline", False)
+            and getattr(page, "_audio_context", None) == "wave"
+        )
+    )
     return bool(
         not getattr(page, "_likes_shuffle", False)
-        and getattr(page, "_orbit_shuffle_active", False)
+        and orbit_active
         and getattr(page, "_mode", None) == "likes"
         and getattr(page, "_play_context", None) == "likes"
         and getattr(page, "_audio_context", None) == "wave"
@@ -7050,11 +7057,18 @@ class MainPage(QWidget):
                 self._mark_visible_playing()
             return
         if mode == "likes":
-            if (
-                self._orbit_shuffle_active
+            orbit_in_likes = bool(
+                (
+                    self._orbit_shuffle_active
+                    or (
+                        getattr(self, "offline", False)
+                        and self._audio_context == "wave"
+                    )
+                )
                 and self._audio_context == "wave"
                 and self._audio_track is not None
-            ):
+            )
+            if orbit_in_likes:
                 # Перемешанная из «Звёзд» орбита: показываем в «Звёздах»
                 # реально играющий трек, а не прошлый выбранный.
                 self._likes_track = self._audio_track
@@ -7082,8 +7096,7 @@ class MainPage(QWidget):
             self._restore_likes_ui()
             self.radio_page.ensure_player_visible()
             shuffle_playing = (
-                self._orbit_shuffle_active
-                and self._audio_track is not None
+                orbit_in_likes
                 and int(track.id) == int(self._audio_track.id)
                 and self.player.is_playing
             )
@@ -8855,7 +8868,9 @@ class MainPage(QWidget):
         if current is not None:
             self._wave_track = current
 
-    def _offline_next(self, automatic: bool) -> None:
+    def _offline_next(
+        self, automatic: bool, background: bool = False
+    ) -> None:
         current = self._current or self._wave_track
         if automatic:
             self._note_finished()
@@ -8891,9 +8906,10 @@ class MainPage(QWidget):
             self._offline_queue[self._offline_index],
             context="wave",
             force=True,
+            background=background,
         )
 
-    def _offline_prev(self) -> None:
+    def _offline_prev(self, background: bool = False) -> None:
         current = self._current or self._radio_display_track()
         if current is None or not self._offline_queue:
             return
@@ -8913,6 +8929,7 @@ class MainPage(QWidget):
                 self._offline_queue[self._offline_index],
                 context="wave",
                 force=True,
+                background=background,
             )
         else:
             self.player.seek(0)
@@ -10466,6 +10483,15 @@ class MainPage(QWidget):
     def _on_track_finished(self) -> None:
         if _audio_context_visible_for(self):
             self._sync_visible_audio_track()
+        if _shuffle_in_likes_view_for(self) and self._repeat:
+            self._note_finished()
+            self._play_track(
+                self._current,
+                context="wave",
+                force=True,
+                background=True,
+            )
+            return
         if _is_background_playback_for(self):
             self._background_next(automatic=True)
             return
@@ -10484,10 +10510,12 @@ class MainPage(QWidget):
             return
         if self._repeat:
             self._note_finished()
+            orbit_in_likes = _shuffle_in_likes_view_for(self)
             self._play_track(
                 self._current,
-                context=self._play_context,
+                context="wave" if orbit_in_likes else self._play_context,
                 force=True,
+                background=orbit_in_likes,
             )
             return
         self._next_track(automatic=True)
@@ -12005,6 +12033,7 @@ class MainPage(QWidget):
                 duration = int(self.player.duration)
                 if duration > 0:
                     self._likes_duration = duration
+                    self._wave_duration = duration
                     self.seek.setRange(0, duration)
                     self.seek.setEnabled(True)
                     self.radio_page.set_duration(duration)
@@ -12481,7 +12510,10 @@ class MainPage(QWidget):
         if _shuffle_in_likes_view_for(self):
             # Видна вкладка «Звёзды», но звучит перемешанная орбита:
             # следующий трек берём из shuffle-очереди, не покидая её.
-            self._advance_orbit_shuffle(True, background=True)
+            if getattr(self, "offline", False):
+                self._offline_next(automatic, background=True)
+            else:
+                self._advance_orbit_shuffle(True, background=True)
             return
         if self._local_orbit_owns_audio() and self._mode in {"disk", "wave"}:
             self._local_next(automatic, background=background)
@@ -12501,7 +12533,7 @@ class MainPage(QWidget):
             self._advance_likes_shuffle(True, background=background)
             return
         if self.offline and self._play_context == "wave":
-            self._offline_next(automatic)
+            self._offline_next(automatic, background=background)
             return
         if self._play_context == "local":
             self._local_next(automatic, background=background)
@@ -12622,7 +12654,10 @@ class MainPage(QWidget):
 
     def _prev_track(self, background: bool = False) -> None:
         if _shuffle_in_likes_view_for(self):
-            self._advance_orbit_shuffle(False, background=True)
+            if getattr(self, "offline", False):
+                self._offline_prev(background=True)
+            else:
+                self._advance_orbit_shuffle(False, background=True)
             return
         if self._local_orbit_owns_audio() and self._mode in {"disk", "wave"}:
             self._local_prev(background=background)
@@ -12648,7 +12683,7 @@ class MainPage(QWidget):
             self._play_context = "album"
             QTimer.singleShot(0, self._center_album_track)
         if self.offline and self._play_context == "wave":
-            self._offline_prev()
+            self._offline_prev(background=background)
             return
         current = self._current or self._radio_display_track()
         if current is None:
