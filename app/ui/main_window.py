@@ -5558,9 +5558,13 @@ class MainPage(QWidget):
             return
         if self._current is None:
             return
-        self.disk_page.reveal_track(
-            int(self._current.id), animated=False
-        )
+        focus = getattr(self.disk_page, "focus_track", None)
+        if focus is not None:
+            focus(self._current, animated=False)
+        else:
+            self.disk_page.reveal_track(
+                int(self._current.id), animated=False
+            )
         self._disk_focused_track_id = int(self._current.id)
 
     def _sync_likes_playback_active(self) -> None:
@@ -5954,6 +5958,20 @@ class MainPage(QWidget):
             )
 
         if mode == "disk":
+            if self._player_context == "disk" and self._audio_track is not None:
+                # В фоне звучит локальный трек «Проводника»: показываем
+                # именно его, а не запаркованную орбиту.
+                track = self._audio_track
+                self._disk_track = track
+                self._disk_track_restored = False
+                self._disk_user_track = True
+                self._restore_disk_ui()
+                self.radio_page.ensure_player_visible()
+                self._mark_visible_playing()
+                focus = getattr(self.disk_page, "focus_track", None)
+                if focus is not None:
+                    focus(track, animated=None)
+                return
             if self._local_orbit_active and self._local_track is not None:
                 self._show_local_orbit_on_disk()
                 return
