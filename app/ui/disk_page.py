@@ -4178,6 +4178,7 @@ class DiskPage(QWidget):
             return
         if mode == self._view_mode and not self._nav_stack:
             return
+        changed = mode != self._view_mode
         self._build_token += 1
         self.busy.stop()
         self._view_mode = mode
@@ -4186,7 +4187,22 @@ class DiskPage(QWidget):
         self._nav_stack.clear()
         self._save_nav_state()
         self._render()
+        track = self._current_track()
+        if changed and track is not None:
+            # Переключение режима сразу открывает категорию текущего
+            # трека (альбом/исполнитель/папку) и центрирует его.
+            self.focus_track(track, animated=False)
+            return
         self._schedule_center_current(animated=False)
+
+    def _current_track(self) -> DiskTrack | None:
+        if self._current_id is None:
+            return None
+        track_id = int(self._current_id)
+        for track in self._tracks:
+            if int(track.id) == track_id:
+                return track
+        return None
 
     def _open_view_menu(self) -> None:
         albums, artists, folders = self._menu_counts()
