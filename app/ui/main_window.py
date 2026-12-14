@@ -5917,19 +5917,17 @@ class MainPage(QWidget):
         self.radio_page.set_playing(playing)
         self.disk_page.set_current(int(track.id))
         self.disk_page.set_play_state(playing)
-        if not getattr(self, "_disk_user_track", False):
-            focus = getattr(self.disk_page, "focus_track", None)
-            if playing and focus is not None:
-                # Первый переход из играющей орбиты: сразу открываем
-                # папки и центрируем текущий трек.
-                focus(track, animated=None)
-            else:
-                # Ничего не играет — корень каталога с индикатором на
-                # обложке, без ухода в папку прошлой навигации.
-                show_root = getattr(self.disk_page, "show_root", None)
-                if show_root is not None:
-                    show_root()
-                self.disk_page.reveal_track(int(track.id), animated=None)
+        focus = getattr(self.disk_page, "focus_track", None)
+        if playing and focus is not None:
+            # Играет трек орбиты — открываем его папки и центрируем.
+            focus(track, animated=None)
+        elif not getattr(self, "_disk_user_track", False):
+            # Ничего не играет — корень каталога с индикатором на
+            # обложке, без ухода в папку прошлой навигации.
+            show_root = getattr(self.disk_page, "show_root", None)
+            if show_root is not None:
+                show_root()
+            self.disk_page.reveal_track(int(track.id), animated=None)
         else:
             self.disk_page.reveal_track(int(track.id), animated=None)
         self._disk_focused_track_id = int(track.id)
@@ -5958,7 +5956,11 @@ class MainPage(QWidget):
             )
 
         if mode == "disk":
-            if self._player_context == "disk" and self._audio_track is not None:
+            active_context = self._audio_context or self._player_context
+            if (
+                active_context == "disk"
+                and self._audio_track is not None
+            ):
                 # В фоне звучит локальный трек «Проводника»: показываем
                 # именно его, а не запаркованную орбиту.
                 track = self._audio_track
@@ -5972,7 +5974,11 @@ class MainPage(QWidget):
                 if focus is not None:
                     focus(track, animated=None)
                 return
-            if self._local_orbit_active and self._local_track is not None:
+            if (
+                self._local_orbit_active
+                and self._local_track is not None
+                and active_context in {None, "local"}
+            ):
                 self._show_local_orbit_on_disk()
                 return
             if self._disk_track is None:
