@@ -5856,7 +5856,11 @@ class MainPage(QWidget):
         self._disk_duration = max(0, int(self._local_duration))
         self.disk_page.set_current(int(track.id))
         self.disk_page.set_play_state(bool(playing))
-        self.disk_page.reveal_track(int(track.id), animated=None)
+        focus = getattr(self.disk_page, "focus_track", None)
+        if focus is not None:
+            focus(track, animated=None)
+        else:
+            self.disk_page.reveal_track(int(track.id), animated=None)
         self._disk_focused_track_id = int(track.id)
 
     def _show_local_orbit_on_disk(self) -> None:
@@ -9685,10 +9689,6 @@ class MainPage(QWidget):
 
     def _local_shuffle_pool(self) -> list:
         pool = list(self._local_orbit_tracks)
-        if self._mode == "disk":
-            view_tracks = list(self.disk_page.playback_tracks)
-            if view_tracks:
-                pool = view_tracks
         existing = [
             track for track in pool if _local_track_file_exists(track)
         ]

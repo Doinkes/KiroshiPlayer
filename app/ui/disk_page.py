@@ -2084,6 +2084,59 @@ class DiskPage(QWidget):
             ),
         )
 
+    def focus_track(
+        self, track, animated: bool | None = None
+    ) -> None:  # noqa: ANN001
+        """Открывает папки трека и центрирует его в списке."""
+        if track is None or not self._tracks:
+            return
+        track_id = int(track.id)
+        if self._view_mode != "folders":
+            self.reveal_track(track_id, animated=animated)
+            return
+        folder = getattr(track, "folder", None)
+        root = self._settings.disk_music_dir
+        if folder is None or root is None:
+            self.reveal_track(track_id, animated=animated)
+            return
+        folder = Path(folder)
+        root = Path(root)
+        if self._nav_stack:
+            top = self._nav_stack[-1]
+            if top and top[0] == "folder_tracks" and top[1] == folder:
+                self.reveal_track(track_id, animated=animated)
+                return
+        nav: list[tuple] = []
+        try:
+            relative = folder.relative_to(root)
+        except ValueError:
+            relative = None
+        if relative is not None:
+            current = root
+            for part in relative.parts:
+                current = current / part
+                nav.append(("folder", current))
+        tracks = list(self._direct_index.get(folder, []))
+        if not tracks:
+            tracks = [
+                item for item in self._tracks if item.folder == folder
+            ]
+        if not tracks:
+            self.reveal_track(track_id, animated=animated)
+            return
+        nav.append(
+            (
+                "folder_tracks",
+                folder,
+                folder.name or str(folder),
+                tracks,
+            )
+        )
+        self._nav_stack = nav
+        self._save_nav_state()
+        self._render()
+        self.reveal_track(track_id, animated=animated)
+
     def activate(self) -> None:
         folder = self._settings.disk_music_dir
         if folder is None or not folder.exists():
