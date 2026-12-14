@@ -5020,6 +5020,9 @@ class MainPage(QWidget):
                     if self.player.is_playing:
                         self.player.pause()
                     self._restore_disk_ui()
+            # В «Проводнике» без выбранного трека нижний плеер и его
+            # ручные кнопки (таймер, скорость, повтор) должны быть скрыты.
+            self.radio_page.set_disk_track_active(self._disk_track is not None)
             self._update_header()
             return
         if mode == "likes":
