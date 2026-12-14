@@ -16,6 +16,7 @@ from ctypes import wintypes
 from pathlib import Path
 
 from PySide6.QtCore import (
+    QAbstractAnimation,
     QEvent,
     QObject,
     QPoint,
@@ -1466,6 +1467,12 @@ class TrackPage(QWidget):
         self._group_tracks: list[Track] = []
         self._group_source_is_all = False
         self._total_count = 0
+        self._pending_focus_id: int | None = None
+        self._pending_focus_animated: bool | None = False
+        self._focus_timer = QTimer(self)
+        self._focus_timer.setSingleShot(True)
+        self._focus_timer.setInterval(0)
+        self._focus_timer.timeout.connect(self._apply_pending_focus)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 6)
@@ -1631,6 +1638,77 @@ class TrackPage(QWidget):
         ):
             page.set_playback(track_id, playing)
 
+    def has_pending_focus(self) -> bool:
+        return self._pending_focus_id is not None
+
+    def request_focus(
+        self, track_id: int | None, animated: bool = False
+    ) -> None:
+        if track_id is None:
+            return
+        self._pending_focus_id = int(track_id)
+        self._pending_focus_animated = bool(animated)
+        self._focus_timer.start(0)
+
+    def settle_pending_focus(self, instant: bool = False) -> bool:
+        self._focus_timer.stop()
+        return self._apply_pending_focus(instant=instant)
+
+    def _apply_pending_focus(self, instant: bool = False) -> bool:
+        track_id = self._pending_focus_id
+        if track_id is None:
+            return True
+        if not self.isVisible():
+            return False
+        self.layout().activate()
+        current = self.stack.currentWidget()
+        layout = getattr(current, "layout", None)
+        if callable(layout):
+            child_layout = layout()
+            if child_layout is not None:
+                child_layout.activate()
+        self._focus_track(
+            track_id,
+            animated=False if instant else self._pending_focus_animated,
+        )
+        self._pending_focus_id = None
+        self._pending_focus_animated = False
+        return True
+
+    def is_view_settled(self) -> bool:
+        if self._pending_focus_id is not None:
+            return False
+        current = self.stack.currentWidget()
+        if current is self.loading_label:
+            return False
+        listing = None
+        grid = None
+        if current is self.list_page:
+            listing = self.group_list if self.uses_group else self.root_list
+        else:
+            grid = getattr(current, "grid_view", None)
+        if listing is not None:
+            anim = getattr(listing, "_scroll_anim", None)
+            if (
+                anim is not None
+                and anim.state() == QAbstractAnimation.State.Running
+            ):
+                return False
+            timer = getattr(listing, "_materialize_timer", None)
+            if timer is not None and timer.isActive():
+                return False
+        if grid is not None:
+            anim = getattr(grid, "_scroll_anim", None)
+            if (
+                anim is not None
+                and anim.state() == QAbstractAnimation.State.Running
+            ):
+                return False
+            timer = getattr(grid, "_materialize_timer", None)
+            if timer is not None and timer.isActive():
+                return False
+        return True
+
     def _album_key_for_track(self, track_id: int) -> str:
         for key, album in self._groups.albums.items():
             if int(track_id) in album.track_ids:
@@ -1646,6 +1724,9 @@ class TrackPage(QWidget):
     def _schedule_focus_current(self, animated: bool = True) -> None:
         """После смены вида прокручивает к текущему треку (и альбому)."""
         if self.list.current_id is None:
+            return
+        if not animated:
+            self.request_focus(self.list.current_id, animated=False)
             return
         QTimer.singleShot(
             0, lambda: self._focus_current(animated=animated)
@@ -2454,20 +2535,20 @@ class TrackPage(QWidget):
         self.change_button.hide()
         self.refresh_button.hide()
 
-    def show_list(self) -> None:
+    def show_list(self, animated: bool = True) -> None:
         # Счётчик, выбор папки и обновление появляются вместе со списком.
         self.total_label.show()
         self.change_button.show()
         self.refresh_button.show()
         if self._nav_stack:
             self.render()
-            self._schedule_focus_current()
+            self._schedule_focus_current(animated=animated)
             return
         if self._view_mode == "list":
             self._render_list_root()
         else:
             self.render()
-        self._schedule_focus_current()
+        self._schedule_focus_current(animated=animated)
 
     def show_empty(self, title: str, subtitle: str = "") -> None:
         self._notify_tracks_view(False)
@@ -4933,11 +5014,66 @@ class MainPage(QWidget):
         end = getattr(window, "_end_window_transition_when", None)
         if not callable(end):
             return
-        ready = self.disk_page.is_view_settled if mode == "disk" else None
+        if mode == "disk":
+            ready = self.disk_page.is_view_settled
+            timeout_ms = 700
+        elif mode == "likes":
+            ready = self._likes_screen_ready
+            timeout_ms = 5000
+        else:
+            ready = None
+            timeout_ms = 700
         try:
-            end(token, ready=ready, min_ms=140, timeout_ms=700)
+            end(token, ready=ready, min_ms=140, timeout_ms=timeout_ms)
         except Exception:  # noqa: BLE001
             return
+
+    def _likes_screen_ready(self) -> bool:
+        if self._mode != "likes":
+            return False
+        if not self.radio_page.likes_overlay.isVisible():
+            return False
+        if self._likes_loading or not self._likes_started:
+            return False
+        if (
+            self.likes_page.view_mode not in {"list", "cover"}
+            and self._likes_all_loading
+        ):
+            return False
+        if self.likes_page.has_pending_focus():
+            return False
+        return self.likes_page.is_view_settled()
+
+    def _focus_likes_screen(self) -> None:
+        if (
+            self._mode != "likes"
+            or self._likes_loading
+            or not self._likes_started
+        ):
+            return
+        if (
+            self.likes_page.view_mode not in {"list", "cover"}
+            and not self._likes_all_tracks
+            and not self._likes_all_loading
+        ):
+            self._ensure_likes_groups()
+        track_id = self.likes_page.list.current_id
+        if track_id is None and self._current is not None:
+            track_id = int(self._current.id)
+        if track_id is None:
+            return
+        if (
+            self._audio_track is not None
+            and self._current is not None
+            and int(self._audio_track.id) == int(self._current.id)
+        ):
+            self.likes_page.list.set_playing(int(self._current.id))
+            self.likes_page.list.set_play_state(
+                bool(self.player.is_playing)
+            )
+        self.likes_page.request_focus(int(track_id), animated=False)
+        if self._current is not None:
+            self.radio_page.ensure_player_visible()
 
     def switch_mode(self, mode: str, preserve: bool = False) -> None:
         if mode not in {"wave", "likes", "search", "disk"}:
@@ -5135,6 +5271,7 @@ class MainPage(QWidget):
                 self._load_likes(reset=True)
             if not continuous:
                 self._select_likes_if_idle()
+            self._focus_likes_screen()
             self._scan_downloads()
             return
         if (
@@ -6040,14 +6177,17 @@ class MainPage(QWidget):
                 self._likes_track = self._audio_track
             elif (
                 self._audio_context not in (None, "likes")
-                and self._player_context not in (None, "likes")
-                and self.player.has_source
                 and self._audio_track is not None
                 and self._current is not None
                 and int(self._current.id) == int(self._audio_track.id)
+                and (
+                    self._player_context not in (None, "likes")
+                    and self.player.has_source
+                    or self._loading_track_id is not None
+                )
             ):
-                # Музыка продолжает играть с другой вкладки: не очищаем
-                # плеер, а оставляем в нём общий играющий трек.
+                # Музыка продолжает играть (или ещё загружается) с другой
+                # вкладки: не очищаем плеер, оставляем общий трек.
                 self.radio_page.ensure_player_visible()
                 return
             track = self._likes_track
@@ -7147,6 +7287,7 @@ class MainPage(QWidget):
         self._likes_all_loading = False
         self._likes_all_tracks = list(tracks or [])
         self.likes_page.set_group_tracks(self._likes_all_tracks)
+        self._focus_likes_screen()
         self._scan_downloads()
 
     def _on_likes_groups_error(
@@ -7160,6 +7301,7 @@ class MainPage(QWidget):
         self._likes_all_loading = False
         if not self._likes_all_tracks:
             self.likes_page.set_group_tracks(self.likes_page.list.tracks)
+        self._focus_likes_screen()
         logger.warning("likes: не удалось собрать плитки: %s", message)
 
     def _apply_likes_groups(self, tracks) -> None:
@@ -7232,12 +7374,13 @@ class MainPage(QWidget):
         self.likes_page.list.set_downloaded_ids(ids)
         self.likes_page.set_total(len(ids))
         self._apply_likes_groups(tracks)
-        self.likes_page.show_list()
+        self.likes_page.show_list(animated=False)
         self.likes_page.set_more(False)
         if self._current is not None and self._play_context == "likes":
             self.likes_page.list.set_playing(int(self._current.id))
             self.likes_page.list.set_play_state(self.player.is_playing)
             QTimer.singleShot(0, self._center_likes_track)
+        self._focus_likes_screen()
         track = self._radio_display_track()
         if track is not None:
             self.radio_page.set_liked(self._is_liked(int(track.id)))
@@ -7372,7 +7515,7 @@ class MainPage(QWidget):
         self._likes_offset += requested
         self._likes_started = True
         if self.likes_page.list.tracks:
-            self.likes_page.show_list()
+            self.likes_page.show_list(animated=False)
         else:
             self.likes_page.show_empty(
                 "В «Звёздах» нет треков",
@@ -7395,6 +7538,7 @@ class MainPage(QWidget):
                 and not _continuous_playback_for(self)
             ):
                 self._select_likes_track_paused(tracks[0])
+        self._focus_likes_screen()
 
     def _select_likes_if_idle(self) -> None:
         if self._likes_track is not None:
@@ -7464,12 +7608,13 @@ class MainPage(QWidget):
         self._likes_offset = len(self._like_ids)
         self._likes_started = True
         self._apply_likes_groups(self.likes_page.list.tracks)
-        self.likes_page.show_list()
+        self.likes_page.show_list(animated=False)
         self.likes_page.set_more(False)
         if self._current is not None and self._play_context == "likes":
             self.likes_page.list.set_playing(int(self._current.id))
             self.likes_page.list.set_play_state(self.player.is_playing)
             QTimer.singleShot(0, self._center_likes_track)
+        self._focus_likes_screen()
         self._update_header()
         self._refresh_download_menu_states()
         self._toast(
