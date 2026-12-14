@@ -2141,16 +2141,14 @@ class PlayingBars(QWidget):
         self._current = current
         self._playing = playing
         self._active = bool(current and playing)
-        if not current:
+        if not self._active:
+            # На паузе оставляем только выделение плитки, без кружка.
             self._timer.stop()
             self.hide()
             return
         self.show()
         self.raise_()
-        if playing:
-            self._timer.start()
-        else:
-            self._timer.stop()
+        self._timer.start()
         self.update()
 
     def _advance(self) -> None:

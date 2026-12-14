@@ -13167,6 +13167,10 @@ class MainPage(QWidget):
             self._sync_visible_audio_track()
         if _is_background_playback_for(self) and not _shuffle_in_likes_view_for(self):
             _set_global_player_visible(self, False)
+            if self._mode == "likes":
+                # На паузе в «Звёздах» кружок воспроизведения должен
+                # погаснуть, даже если звучал трек из «Орбиты».
+                self.likes_page.list.set_play_state(bool(playing))
             self.save_playback_state()
             return
         _set_global_player_visible(self, False)
