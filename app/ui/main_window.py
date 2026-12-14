@@ -5868,12 +5868,6 @@ class MainPage(QWidget):
         track = self._local_track or self._current
         if track is None:
             return
-        if not getattr(self, "_disk_user_track", False):
-            # В «Проводнике» ещё ничего не запускали — показываем корень
-            # каталога, а не папку, оставшуюся от прошлой навигации.
-            show_root = getattr(self.disk_page, "show_root", None)
-            if show_root is not None:
-                show_root()
         self._disk_track = track
         self._disk_position = max(0, int(self._local_position))
         self._disk_duration = max(0, int(self._local_duration))
@@ -5919,7 +5913,21 @@ class MainPage(QWidget):
         self.radio_page.set_playing(playing)
         self.disk_page.set_current(int(track.id))
         self.disk_page.set_play_state(playing)
-        self.disk_page.reveal_track(int(track.id), animated=None)
+        if not getattr(self, "_disk_user_track", False):
+            focus = getattr(self.disk_page, "focus_track", None)
+            if playing and focus is not None:
+                # Первый переход из играющей орбиты: сразу открываем
+                # папки и центрируем текущий трек.
+                focus(track, animated=None)
+            else:
+                # Ничего не играет — корень каталога с индикатором на
+                # обложке, без ухода в папку прошлой навигации.
+                show_root = getattr(self.disk_page, "show_root", None)
+                if show_root is not None:
+                    show_root()
+                self.disk_page.reveal_track(int(track.id), animated=None)
+        else:
+            self.disk_page.reveal_track(int(track.id), animated=None)
         self._disk_focused_track_id = int(track.id)
         self._apply_position_ui(self._disk_duration, self._disk_position)
         self.radio_page.ensure_player_visible()
