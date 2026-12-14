@@ -5483,13 +5483,18 @@ class MainPage(QWidget):
                 self._local_track = match
                 if self._play_context == "local":
                     self._current = match
-                    self._audio_track = match
                     self._local_duration = _timeline_duration_for(match)
                     if self._local_duration > 0:
                         self._local_position = min(
                             self._local_position, self._local_duration
                         )
-                    self._refresh_playing_track_metadata(match)
+                    if self._audio_context == "local":
+                        self._refresh_playing_track_metadata(match)
+                # Звучать может другой источник (например, трек
+                # «Проводника» в фоне): не подменяем фактически
+                # играющий трек обновлённым треком орбиты.
+                if self._audio_context == "local":
+                    self._audio_track = match
         self._local_orbit_index = self._find_index(
             self._local_orbit_tracks, self._local_track
         )
