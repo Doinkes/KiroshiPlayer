@@ -62,6 +62,7 @@ from app.config import (
     APP_AUTHOR,
     APP_NAME,
     APP_VERSION,
+    DEFAULT_DOWNLOAD_DIR,
     Settings,
     ensure_dirs,
 )
@@ -343,7 +344,7 @@ class SettingsDialog(QDialog):
             if account_available is None
             else bool(account_available)
         )
-        self._download_dir = Path(settings.download_dir)
+        self._download_dir = Path(settings.download_target)
         self._pinned_waves: list[dict] = list(settings.pinned_waves)
         self._bookmarks = settings.bookmarks
         self._disk_bookmarks = settings.disk_bookmarks
@@ -582,17 +583,20 @@ class SettingsDialog(QDialog):
 
         folder_group, folder_layout = self._group(
             "Папка загрузок",
-            "Куда складывать скачанные треки.",
+            "Куда складывать скачанные треки. Путь можно изменить прямо "
+            "в строке; папка создаётся автоматически.",
         )
         path_row = QHBoxLayout()
         path_row.setSpacing(8)
         self.path_edit = QLineEdit(content)
-        self.path_edit.setReadOnly(True)
         self.path_edit.setObjectName("pathField")
+        self.path_edit.setPlaceholderText(str(DEFAULT_DOWNLOAD_DIR))
         self.path_edit.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
         )
         self.path_edit.setMinimumWidth(0)
+        self.path_edit.setClearButtonEnabled(True)
+        self.path_edit.editingFinished.connect(self._apply_path_edit)
         path_row.addWidget(self.path_edit, 1)
         self.browse_button = QPushButton("Сменить…", content)
         self.browse_button.setObjectName("ghostButton")
@@ -1404,14 +1408,47 @@ class SettingsDialog(QDialog):
 
     def _update_path(self) -> None:
         self.path_edit.setText(str(self._download_dir))
-        target = self._download_dir
-        if target.name.lower() not in {
-            "kiroshiplayer",
-            "kiroshi player",
-        }:
-            target = target / "KiroshiPlayer"
-        self.target_hint.setText(f"Файлы сохраняются в: {target}")
         self.path_edit.setCursorPosition(0)
+        try:
+            self._download_dir.mkdir(parents=True, exist_ok=True)
+            created = True
+        except OSError:
+            created = False
+        self.target_hint.setText(
+            f"Файлы сохраняются в: {self._download_dir}"
+            if created
+            else f"Папка будет создана при сохранении: {self._download_dir}"
+        )
+
+    def _normalize_download_path(self, raw: str) -> Path:
+        text = raw.strip().strip('"')
+        if not text:
+            return Path(DEFAULT_DOWNLOAD_DIR)
+        text = os.path.expandvars(os.path.expanduser(text))
+        path = Path(text)
+        if not path.is_absolute():
+            path = Path.home() / path
+        return path
+
+    def _commit_download_path(self, notify: bool) -> bool:
+        path = self._normalize_download_path(self.path_edit.text())
+        try:
+            path.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            if notify:
+                QMessageBox.warning(
+                    self,
+                    "Папка загрузок",
+                    f"Не удалось создать папку:\n{path}\n\n{exc}",
+                )
+            self._update_path()
+            return False
+        self._download_dir = path
+        self._update_path()
+        return True
+
+    def _apply_path_edit(self) -> None:
+        self._commit_download_path(notify=True)
 
     def _browse_folder(self) -> None:
         directory = QFileDialog.getExistingDirectory(
@@ -1597,6 +1634,7 @@ class SettingsDialog(QDialog):
             self.template_edit.text().strip() or DEFAULT_TEMPLATE
         )
         settings.download_covers = self.covers_check.isChecked()
+        self._commit_download_path(notify=False)
         if Path(settings.download_dir) != self._download_dir:
             settings.download_dir = self._download_dir
         settings.audio_device = str(self._selected_key or "")

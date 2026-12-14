@@ -309,13 +309,9 @@ class Settings:
 
     @property
     def download_target(self) -> Path:
-        base = self.download_dir
-        if base.name.lower() in {
-            "kiroshiplayer",
-            "kiroshi player",
-        }:
-            return base
-        return base / "KiroshiPlayer"
+        # Строка настроек хранит полный путь загрузок. Если пользователь
+        # убрал папку KiroshiPlayer, скачиваем прямо в указанную папку.
+        return self.download_dir
 
     @download_dir.setter
     def download_dir(self, value: Path | str) -> None:
