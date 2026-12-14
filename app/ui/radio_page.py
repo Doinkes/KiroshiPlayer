@@ -3862,6 +3862,12 @@ class RadioPage(QWidget):
         self.echo_playlist_tiles.update()
         self.echo_playlist_tiles.scroll.viewport().update()
         self.echo_playlist_stack.update()
+        if changed:
+            # После смены списка на обложки (и обратно) остаёмся
+            # на играющем треке, как и при смене размера плиток.
+            self._center_echo_after_resize()
+            QTimer.singleShot(0, self._center_echo_after_resize)
+            QTimer.singleShot(60, self._center_echo_after_resize)
         if notify and changed:
             self.searchTilesChanged.emit(active)
 
