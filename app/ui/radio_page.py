@@ -1832,7 +1832,9 @@ class RadioPage(QWidget):
                 if self._local_orbit
                 else "Орбита - Звёзды"
             )
-            self.tab_orbit.set_closable(False)
+            self.tab_orbit.set_closable(
+                bool(self._local_orbit and not self._guest_mode)
+            )
             self._layout_nav()
             # В офлайне «Звёзды» — это фактически локальная фонотека.
             # Плеер должен оставаться видимым и на плитках.
@@ -1944,8 +1946,11 @@ class RadioPage(QWidget):
         self._local_orbit = active
         if active:
             # Локальная орбита закрепляется как трек-затравка: с крестиком,
-            # который закрывает её и возвращает обычную орбиту.
-            self.set_orbit_caption("Орбита - Проводник", closable=True)
+            # который закрывает её и возвращает обычную орбиту. Без входа
+            # в аккаунт «Проводник» от орбиты не открепляется.
+            self.set_orbit_caption(
+                "Орбита - Проводник", closable=not self._guest_mode
+            )
         else:
             self._local_bookmarked = False
             self.set_format_info("")
@@ -1977,7 +1982,7 @@ class RadioPage(QWidget):
                     self.tab_orbit.MAX_CUSTOM_TEXT,
                 )
                 self.tab_orbit.set_custom_text(shown)
-                self.tab_orbit.set_closable(True)
+                self.tab_orbit.set_closable(not self._guest_mode)
         self._sync_orbit_icon()
         self._fit_cover()
         self._layout_nav()
@@ -3422,6 +3427,11 @@ class RadioPage(QWidget):
         self._guest_mode = bool(guest)
         self.set_tab_visible("search", not self._guest_mode)
         self.set_tab_visible("likes", not self._guest_mode)
+        if self._local_orbit:
+            # После входа крестик появляется, после выхода — снова нет.
+            self.set_orbit_caption(
+                "Орбита - Проводник", closable=not self._guest_mode
+            )
 
     def set_tab_visible(self, mode: str, visible: bool) -> None:
         pill = {

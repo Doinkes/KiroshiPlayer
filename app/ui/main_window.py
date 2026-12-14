@@ -4069,6 +4069,9 @@ class MainPage(QWidget):
         self.disk_page.bookmarksCleared.connect(
             self._on_disk_bookmarks_cleared
         )
+        self.disk_page.shuffleOrbitRequested.connect(
+            self._shuffle_current_view_in_orbit
+        )
         self.disk_page.tracksViewChanged.connect(
             self.radio_page.set_disk_tracks_visible
         )
@@ -9416,6 +9419,34 @@ class MainPage(QWidget):
         self._local_orbit_folder = folder
         self._local_orbit_recursive = bool(recursive)
         self._start_local_orbit(tracks)
+
+    def _shuffle_current_view_in_orbit(self) -> None:
+        """Отправляет текущую папку/альбомы/исполнителей в орбиту с перемешиванием."""
+        page = self.disk_page
+        if page._view_mode == "folders":
+            folder = page.current_folder()
+            tracks = (
+                page.orbit_tracks_for_folder(folder, True)
+                if folder is not None
+                else []
+            )
+        else:
+            folder = None
+            tracks = list(page.playback_tracks)
+        tracks = [track for track in tracks if _track_source_available(track)]
+        if not tracks:
+            self._toast("В этом разделе нет треков")
+            return
+        self._local_orbit_folder = folder
+        self._local_orbit_recursive = folder is not None
+        self._disk_repeat_mode = "shuffle"
+        self._disk_shuffle_queue = []
+        self._disk_shuffle_index = -1
+        self._disk_shuffle_signature = ()
+        self.radio_page.set_repeat_mode("shuffle")
+        self._start_local_orbit(tracks, start_track=random.choice(tracks))
+        word = _plural(len(tracks), "трек", "трека", "треков")
+        self._toast(f"Перемешано в орбите · {len(tracks)} {word}")
 
     def _toggle_local_orbit_bookmark(self) -> None:
         track = self._local_track or self._current

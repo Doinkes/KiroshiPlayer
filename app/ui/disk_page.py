@@ -1726,6 +1726,7 @@ class DiskPage(QWidget):
     scanProgress = Signal(int, int, int, str)
     scanFinished = Signal(int, object)
     scanFailed = Signal(int, str)
+    shuffleOrbitRequested = Signal()
 
     def __init__(
         self,
@@ -4016,6 +4017,7 @@ class DiskPage(QWidget):
         add_tile_size_submenu(
             menu, self._tile_target, self._apply_tile_target
         )
+        menu.addSeparator()
         only_bookmarks = menu.addAction("Закладки")
         only_bookmarks.setCheckable(True)
         only_bookmarks.setChecked(self._settings.disk_bookmarks_only)
@@ -4042,6 +4044,12 @@ class DiskPage(QWidget):
         clear.setEnabled(bool(tracks_set or albums_set or artists_set))
         clear.triggered.connect(
             lambda _checked=False: self._clear_bookmarks()
+        )
+        menu.addSeparator()
+        shuffle = menu.addAction("Перемешать всё в орбите")
+        shuffle.setEnabled(bool(self._tracks))
+        shuffle.triggered.connect(
+            lambda _checked=False: self.shuffleOrbitRequested.emit()
         )
         menu.exec(
             self.view_button.mapToGlobal(
