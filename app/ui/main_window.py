@@ -4909,9 +4909,41 @@ class MainPage(QWidget):
             "pause" if self.player.is_playing else "play"
         )
 
+    def _begin_tab_transition(self) -> int | None:
+        """Замораживает окно на время перестройки вкладки."""
+        if not self.isVisible():
+            return None
+        window = self.window()
+        begin = getattr(window, "_begin_window_transition", None)
+        if not callable(begin):
+            return None
+        try:
+            return int(begin())
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _end_tab_transition(
+        self, token: int | None, mode: str
+    ) -> None:
+        if token is None:
+            return
+        window = self.window()
+        end = getattr(window, "_end_window_transition_when", None)
+        if not callable(end):
+            return
+        ready = self.disk_page.is_view_settled if mode == "disk" else None
+        try:
+            end(token, ready=ready, min_ms=140, timeout_ms=700)
+        except Exception:  # noqa: BLE001
+            return
+
     def switch_mode(self, mode: str, preserve: bool = False) -> None:
         if mode not in {"wave", "likes", "search", "disk"}:
             return
+        transition = None
+        if mode != self._mode:
+            transition = self._begin_tab_transition()
+            self._end_tab_transition(transition, mode)
         self._hide_notifications()
         if mode != self._mode:
             self.radio_page.close_timer_panel()

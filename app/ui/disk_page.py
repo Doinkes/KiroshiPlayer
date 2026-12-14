@@ -2211,7 +2211,6 @@ class DiskPage(QWidget):
         self._busy_delay.stop()
         self._busy_pending = None
         self.busy.stop()
-        self._release_view_freeze()
 
     def focus_track(
         self, track, animated: bool | None = None
@@ -3834,7 +3833,7 @@ class DiskPage(QWidget):
             self.content_page.repaint()
 
     def _release_view_freeze_when_ready(
-        self, *, delay_ms: int = 25, timeout_ms: int = 600
+        self, *, delay_ms: int = 90, timeout_ms: int = 600
     ) -> None:
         """Убирает снимок, когда плитки и обложки уже готовы."""
         if not self._view_freeze.isVisible():
@@ -4097,6 +4096,7 @@ class DiskPage(QWidget):
             if entry.track is not None:
                 self.playRequested.emit(entry.track)
             return
+        self._freeze_view_build()
         if entry.kind == "album":
             self._nav_stack.append(
                 (
@@ -4162,6 +4162,7 @@ class DiskPage(QWidget):
     def _back(self) -> None:
         if not self._nav_stack:
             return
+        self._freeze_view_build()
         self._nav_stack.pop()
         self._save_nav_state()
         self._render()
@@ -4190,6 +4191,7 @@ class DiskPage(QWidget):
         if mode == self._view_mode and not self._nav_stack:
             return
         changed = mode != self._view_mode
+        self._freeze_view_build()
         self._build_token += 1
         self.busy.stop()
         self._view_mode = mode
@@ -4305,6 +4307,7 @@ class DiskPage(QWidget):
     # -------------------------------------------------------------- bookmarks
 
     def _toggle_group_tiles(self, checked: bool) -> None:
+        self._freeze_view_build()
         self._settings.disk_tiles_in_groups = bool(checked)
         self._render()
         self._schedule_center_current(animated=False)
