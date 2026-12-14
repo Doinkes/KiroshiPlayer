@@ -5392,7 +5392,9 @@ class MainPage(QWidget):
             self.settings.disk_saved_at = 0
             return
         self._disk_track = track
-        self._disk_track_restored = True
+        # Восстановленный трек показываем в «Проводнике» сразу:
+        # пользователь включил запоминание трека и позиции.
+        self._disk_track_restored = False
         self._disk_user_track = False
         duration = _timeline_duration_for(track)
         self._disk_duration = duration
@@ -5400,6 +5402,10 @@ class MainPage(QWidget):
         if duration > 0:
             position = min(position, duration)
         self._disk_position = position
+        if self._mode == "disk":
+            # Библиотека дочиталась уже в «Проводнике»: сразу
+            # показываем сохранённый трек и его место в списке.
+            self._restore_disk_ui()
 
     def _on_disk_scan_started(self) -> None:
         self.radio_page.set_disk_ready(False)
