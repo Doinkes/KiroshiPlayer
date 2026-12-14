@@ -42,6 +42,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLayout,
@@ -121,6 +122,7 @@ from app.ui.widgets import (
     cover_url,
     make_icon_button,
     make_popup_menu,
+    resolved_tile_metrics,
     text_button,
 )
 from app.workers import run_task, shutdown_tasks
@@ -186,6 +188,7 @@ class LikesListProxy(QObject):
         self._root = page.root_list
         self._group: TrackList | None = None
         self._cover: TrackCoverPage | None = None
+        self._bookmarks: LikesBookmarksView | None = None
         self._liked_callback = None
         self._downloaded_ids: set[int] = set()
         self._bookmarked_ids: set[int] = set()
@@ -215,6 +218,22 @@ class LikesListProxy(QObject):
     def set_cover(self, page: TrackCoverPage) -> None:
         self._cover = page
         self._apply_cover_state()
+        page.set_current(self._current_id)
+        page.set_playing(self._playing)
+
+    def set_bookmarks(self, page: LikesBookmarksView) -> None:
+        self._bookmarks = page
+        self._apply_bookmarks_state()
+
+    def _apply_bookmarks_state(self) -> None:
+        page = self._bookmarks
+        if page is None:
+            return
+        page.set_liked_callback(self._liked_callback)
+        page.set_bookmarked_tracks(self._bookmarked_ids)
+        page.set_downloaded_ids(self._downloaded_ids)
+        page.set_likes_enabled(self._likes_enabled)
+        page.set_likes_visible(self._likes_visible)
         page.set_current(self._current_id)
         page.set_playing(self._playing)
 
@@ -267,6 +286,8 @@ class LikesListProxy(QObject):
         self._liked_callback = liked
         if self._cover is not None:
             self._cover.set_liked_callback(liked)
+        if self._bookmarks is not None:
+            self._bookmarks.set_liked_callback(liked)
         self._root.set_tracks(tracks, liked)
         self._page.on_root_reset()
 
@@ -274,6 +295,8 @@ class LikesListProxy(QObject):
         self._liked_callback = liked
         if self._cover is not None:
             self._cover.set_liked_callback(liked)
+        if self._bookmarks is not None:
+            self._bookmarks.set_liked_callback(liked)
         self._root.append_tracks(tracks, liked)
         self._page.on_root_changed()
 
@@ -281,6 +304,8 @@ class LikesListProxy(QObject):
         self._liked_callback = liked
         if self._cover is not None:
             self._cover.set_liked_callback(liked)
+        if self._bookmarks is not None:
+            self._bookmarks.set_liked_callback(liked)
         self._root.prepend_track(track, liked)
         self._page.on_root_changed()
 
@@ -306,6 +331,8 @@ class LikesListProxy(QObject):
             listing.set_liked(track_id, liked)
         if self._cover is not None:
             self._cover.set_liked(track_id, liked)
+        if self._bookmarks is not None:
+            self._bookmarks.set_liked(track_id, liked)
 
     def set_likes_enabled(self, enabled: bool) -> None:
         self._likes_enabled = bool(enabled)
@@ -313,6 +340,8 @@ class LikesListProxy(QObject):
             listing.set_likes_enabled(self._likes_enabled)
         if self._cover is not None:
             self._cover.set_likes_enabled(self._likes_enabled)
+        if self._bookmarks is not None:
+            self._bookmarks.set_likes_enabled(self._likes_enabled)
 
     def set_likes_visible(self, visible: bool) -> None:
         self._likes_visible = bool(visible)
@@ -320,6 +349,8 @@ class LikesListProxy(QObject):
             listing.set_likes_visible(self._likes_visible)
         if self._cover is not None:
             self._cover.set_likes_visible(self._likes_visible)
+        if self._bookmarks is not None:
+            self._bookmarks.set_likes_visible(self._likes_visible)
 
     def set_playing(self, track_id: int | None) -> None:
         self._current_id = None if track_id is None else int(track_id)
@@ -327,6 +358,8 @@ class LikesListProxy(QObject):
             listing.set_playing(self._current_id)
         if hasattr(self._page, "cover_page"):
             self._page.cover_page.set_current(self._current_id)
+        if self._bookmarks is not None:
+            self._bookmarks.set_current(self._current_id)
         self._page.set_playback(self._current_id, self._playing)
 
     def set_play_state(self, playing: bool) -> None:
@@ -335,6 +368,8 @@ class LikesListProxy(QObject):
             listing.set_play_state(self._playing)
         if hasattr(self._page, "cover_page"):
             self._page.cover_page.set_playing(self._playing)
+        if self._bookmarks is not None:
+            self._bookmarks.set_playing(self._playing)
         self._page.set_playback(self._current_id, self._playing)
 
     def set_loading(self, track_id: int | None, loading: bool) -> None:
@@ -366,6 +401,8 @@ class LikesListProxy(QObject):
             listing.set_downloading(track_id, downloading, progress)
         if self._cover is not None:
             self._cover.set_downloading(track_id, downloading)
+        if self._bookmarks is not None:
+            self._bookmarks.set_downloading(track_id, downloading)
 
     def set_download_progress(self, track_id: int, percent: int) -> None:
         track_id = int(track_id)
@@ -381,6 +418,8 @@ class LikesListProxy(QObject):
             listing.mark_downloaded(track_id)
         if self._cover is not None:
             self._cover.mark_downloaded(track_id)
+        if self._bookmarks is not None:
+            self._bookmarks.mark_downloaded(track_id)
 
     def set_downloaded_ids(self, ids) -> None:
         self._downloaded_ids = {int(value) for value in (ids or [])}
@@ -390,6 +429,8 @@ class LikesListProxy(QObject):
             listing.set_downloaded_ids(self._downloaded_ids)
         if self._cover is not None:
             self._cover.set_downloaded_ids(self._downloaded_ids)
+        if self._bookmarks is not None:
+            self._bookmarks.set_downloaded_ids(self._downloaded_ids)
 
     def is_downloaded(self, track_id: int) -> bool:
         return int(track_id) in self._downloaded_ids
@@ -400,6 +441,8 @@ class LikesListProxy(QObject):
             listing.set_bookmarked_ids(self._bookmarked_ids)
         if self._cover is not None:
             self._cover.set_bookmarked_ids(self._bookmarked_ids)
+        if self._bookmarks is not None:
+            self._bookmarks.set_bookmarked_tracks(self._bookmarked_ids)
 
     def set_bookmarked(self, track_id: int, bookmarked: bool) -> None:
         track_id = int(track_id)
@@ -411,6 +454,8 @@ class LikesListProxy(QObject):
             listing.set_bookmarked(track_id, bookmarked)
         if self._cover is not None:
             self._cover.set_bookmarked(track_id, bookmarked)
+        if self._bookmarks is not None:
+            self._bookmarks.set_bookmarked_track(track_id, bookmarked)
 
     def reset_download(self, track_id: int) -> None:
         track_id = int(track_id)
@@ -419,6 +464,12 @@ class LikesListProxy(QObject):
             listing.reset_download(track_id)
         if self._cover is not None:
             self._cover.reset_download(track_id)
+        if self._bookmarks is not None:
+            self._bookmarks.reset_download(track_id)
+
+    @property
+    def bookmarked_ids(self) -> set[int]:
+        return set(self._bookmarked_ids)
 
     def scroll_to_track(
         self, track_id: int, animated: bool = True
@@ -1435,6 +1486,606 @@ class LikesGridPage(QWidget):
         self.grid_view.clear()
 
 
+class LikesBookmarkSection(QWidget):
+    """Одна категория закладок «Звёзд»: заголовок и плитки под ним."""
+
+    def __init__(
+        self,
+        title: str,
+        kind: str,
+        entries: list,
+        card_factory,  # noqa: ANN001
+        parent: QWidget | None = None,
+        target: int = LAZY_TILE_TARGET,
+    ) -> None:
+        super().__init__(parent)
+        self.kind = kind
+        self.entries = list(entries)
+        self._card_factory = card_factory
+        self._tiles: list[QWidget] = []
+        self._columns = 0
+        self._tile_width = 0
+        self._tile_target = max(
+            LAZY_TILE_MIN, min(LAZY_TILE_MAX, int(target))
+        )
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
+        self.title_label = QLabel(title, self)
+        self.title_label.setObjectName("bookmarksSection")
+        layout.addWidget(self.title_label)
+        self.grid = QWidget(self)
+        self.grid_layout = QGridLayout(self.grid)
+        self.grid_layout.setContentsMargins(0, 0, 0, 0)
+        self.grid_layout.setSpacing(14)
+        self.grid_layout.setAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
+        )
+        layout.addWidget(self.grid)
+        for entry in self.entries:
+            card = self._card_factory(kind, entry, self.grid)
+            card.set_tile_width(self._tile_target)
+            self._tiles.append(card)
+        self._reflow()
+
+    def _reflow(self) -> None:
+        columns, tile_width = resolved_tile_metrics(
+            self.width(), self._tile_target, gap=14
+        )
+        if columns == self._columns and tile_width == self._tile_width:
+            return
+        self._columns = columns
+        self._tile_width = tile_width
+        for card in self._tiles:
+            self.grid_layout.removeWidget(card)
+            card.set_tile_width(tile_width)
+        for index, card in enumerate(self._tiles):
+            self.grid_layout.addWidget(
+                card, index // columns, index % columns
+            )
+
+    def set_tile_target(self, target: int) -> None:
+        target = max(LAZY_TILE_MIN, min(LAZY_TILE_MAX, int(target)))
+        if target == self._tile_target:
+            return
+        self._tile_target = target
+        self._columns = 0
+        self._reflow()
+
+    def prepare_for_focus(self) -> None:
+        self._reflow()
+        layout = self.layout()
+        if layout is not None:
+            layout.activate()
+        self.grid_layout.activate()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802, ANN001
+        super().resizeEvent(event)
+        self._reflow()
+
+    def entry_key(self, entry) -> str:  # noqa: ANN001
+        if self.kind == "tracks":
+            return str(int(getattr(entry, "id", 0) or 0))
+        return str(getattr(entry, "key", "") or "")
+
+
+class LikesBookmarksView(QWidget):
+    """Все закладки «Звёзд», сгруппированные по категориям."""
+
+    playRequested = Signal(object)
+    likeRequested = Signal(object, bool)
+    downloadRequested = Signal(object)
+    bookmarkTrackRequested = Signal(object, bool)
+    bookmarkAlbumRequested = Signal(str, bool)
+    bookmarkArtistRequested = Signal(str, bool)
+    albumRequested = Signal(str)
+    artistRequested = Signal(str)
+
+    def __init__(
+        self, loader: CoverLoader, parent: QWidget | None = None
+    ) -> None:
+        super().__init__(parent)
+        self._loader = loader
+        self._sections: list[LikesBookmarkSection] = []
+        self._tile_target = LAZY_TILE_TARGET
+        self._current_id: int | None = None
+        self._playing = False
+        self._bookmarked_tracks: set[int] = set()
+        self._bookmarked_albums: set[str] = set()
+        self._bookmarked_artists: set[str] = set()
+        self._liked_callback = None
+        self._liked_override: dict[int, bool] = {}
+        self._downloaded_ids: set[int] = set()
+        self._downloading_ids: set[int] = set()
+        self._likes_enabled = True
+        self._likes_visible = True
+        self._track_cards: dict[int, TrackCoverCard] = {}
+        self._album_cards: dict[str, LikesCard] = {}
+        self._artist_cards: dict[str, LikesCard] = {}
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        self.scroll = QScrollArea(self)
+        self.scroll.setObjectName("diskScroll")
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        self.scroll.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOn
+        )
+        self.scroll.setVerticalScrollBar(RoundedScrollBar(self.scroll))
+        self.content = QWidget(self.scroll)
+        self.content.setObjectName("diskScrollContent")
+        self.scroll.setAttribute(
+            Qt.WidgetAttribute.WA_TranslucentBackground, False
+        )
+        viewport = self.scroll.viewport()
+        viewport.setObjectName("diskViewport")
+        viewport.setAutoFillBackground(True)
+        viewport.setBackgroundRole(QPalette.ColorRole.Window)
+        viewport.setAttribute(
+            Qt.WidgetAttribute.WA_OpaquePaintEvent, True
+        )
+        self.content.setAttribute(
+            Qt.WidgetAttribute.WA_TranslucentBackground, False
+        )
+        self.content.setAutoFillBackground(True)
+        self.content.setBackgroundRole(QPalette.ColorRole.Window)
+        self.scroll.setWidget(self.content)
+        self._content_layout = QVBoxLayout(self.content)
+        self._content_layout.setContentsMargins(0, 4, 8, 8)
+        self._content_layout.setSpacing(18)
+        self._content_layout.addStretch(1)
+        self._wheel_scroller = SmoothWheelScroller(self.scroll, 96)
+        layout.addWidget(self.scroll, 1)
+        self._saved_scroll = 0
+        self._at_bottom = False
+        self._restoring_scroll = False
+        self._scroll_restore_left = 0
+        self._scroll_anchor: tuple[str, str, int] | None = None
+        self._scroll_restore_timer = QTimer(self)
+        self._scroll_restore_timer.setSingleShot(True)
+        self._scroll_restore_timer.timeout.connect(
+            self._step_scroll_restore
+        )
+        self.scroll.verticalScrollBar().valueChanged.connect(
+            self._on_scroll_changed
+        )
+
+    @property
+    def entries(self) -> list:
+        return [
+            entry
+            for section in self._sections
+            for entry in section.entries
+        ]
+
+    @property
+    def sections(self) -> list[tuple[str, list]]:
+        return [
+            (section.title_label.text(), list(section.entries))
+            for section in self._sections
+        ]
+
+    @property
+    def section_kinds(self) -> list[str]:
+        return [section.kind for section in self._sections]
+
+    @property
+    def track_tracks(self) -> list:
+        tracks: list = []
+        for section in self._sections:
+            if section.kind == "tracks":
+                tracks.extend(section.entries)
+        return tracks
+
+    @property
+    def tracks(self) -> list:
+        return self.track_tracks
+
+    @property
+    def section_tiles(self) -> list[tuple[str, list[QWidget]]]:
+        return [
+            (section.kind, list(section._tiles))
+            for section in self._sections
+        ]
+
+    def is_settled(self) -> bool:
+        return not self._scroll_restore_timer.isActive()
+
+    def _is_liked(self, track_id: int) -> bool:
+        track_id = int(track_id)
+        if track_id in self._liked_override:
+            return self._liked_override[track_id]
+        if self._liked_callback is None:
+            return False
+        try:
+            return bool(self._liked_callback(track_id))
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _contains_track(self, track_ids) -> bool:  # noqa: ANN001
+        if self._current_id is None:
+            return False
+        return int(self._current_id) in {
+            int(track_id) for track_id in (track_ids or [])
+        }
+
+    def _make_card(
+        self, kind: str, entry, parent: QWidget  # noqa: ANN001
+    ) -> QWidget:
+        if kind == "tracks":
+            track = entry
+            track_id = int(track.id)
+            card = TrackCoverCard(
+                self._loader,
+                track,
+                bookmarked=track_id in self._bookmarked_tracks,
+                liked=self._is_liked(track_id),
+                downloaded=track_id in self._downloaded_ids,
+                parent=parent,
+            )
+            card.playRequested.connect(self.playRequested.emit)
+            card.likeToggled.connect(self.likeRequested.emit)
+            card.bookmarkToggled.connect(
+                self.bookmarkTrackRequested.emit
+            )
+            card.downloadRequested.connect(self.downloadRequested.emit)
+            card.set_likes_enabled(self._likes_enabled)
+            card.set_likes_visible(self._likes_visible)
+            card.set_downloading(track_id in self._downloading_ids)
+            card.set_current(track_id == self._current_id)
+            card.set_playing(track_id == self._current_id and self._playing)
+            self._track_cards[track_id] = card
+            return card
+        if kind == "albums":
+            album: LikesAlbum = entry
+            card = LikesCard(
+                self._loader,
+                album.title,
+                LikesGridPage._album_meta(album),
+                album.get_cover_url("200x200"),
+                bookmarked=album.key in self._bookmarked_albums,
+                parent=parent,
+            )
+            card.clicked.connect(
+                lambda key=album.key: self.albumRequested.emit(key)
+            )
+            card.bookmarkToggled.connect(
+                lambda checked, key=album.key: (
+                    self.bookmarkAlbumRequested.emit(key, checked)
+                )
+            )
+            card.set_playback(
+                self._contains_track(album.track_ids), self._playing
+            )
+            self._album_cards[album.key] = card
+            return card
+        artist: LikesArtist = entry
+        card = LikesCard(
+            self._loader,
+            artist.name,
+            LikesGridPage._artist_meta(artist),
+            artist.get_cover_url("200x200"),
+            bookmarked=artist.key in self._bookmarked_artists,
+            parent=parent,
+        )
+        card.clicked.connect(
+            lambda key=artist.key: self.artistRequested.emit(key)
+        )
+        card.bookmarkToggled.connect(
+            lambda checked, key=artist.key: (
+                self.bookmarkArtistRequested.emit(key, checked)
+            )
+        )
+        card.set_playback(
+            self._contains_track(artist.track_ids), self._playing
+        )
+        self._artist_cards[artist.key] = card
+        return card
+
+    def set_content(
+        self,
+        tracks: list,
+        albums: list,
+        artists: list,
+        *,
+        preserve_scroll: bool = False,
+    ) -> None:
+        if preserve_scroll:
+            bar = self.scroll.verticalScrollBar()
+            if not self._restoring_scroll:
+                self._saved_scroll = max(0, int(bar.value()))
+                self._at_bottom = (
+                    bar.maximum() > 0
+                    and int(bar.value()) >= bar.maximum() - 2
+                )
+                self._scroll_anchor = self._capture_scroll_anchor()
+            self._restoring_scroll = True
+        else:
+            self._scroll_restore_timer.stop()
+            self._scroll_restore_left = 0
+            self._saved_scroll = 0
+            self._at_bottom = False
+            self._scroll_anchor = None
+            self._restoring_scroll = False
+        for section in self._sections:
+            self._content_layout.removeWidget(section)
+            section.hide()
+            section.deleteLater()
+        self._sections = []
+        self._track_cards = {}
+        self._album_cards = {}
+        self._artist_cards = {}
+        sections_data = [
+            ("Треки", "tracks", tracks),
+            ("Альбомы", "albums", albums),
+            ("Исполнители", "artists", artists),
+        ]
+        for title, kind, entries in sections_data:
+            if not entries:
+                continue
+            section = LikesBookmarkSection(
+                title,
+                kind,
+                list(entries),
+                self._make_card,
+                self.content,
+                target=self._tile_target,
+            )
+            self._content_layout.insertWidget(
+                self._content_layout.count() - 1, section
+            )
+            self._sections.append(section)
+        self.content.updateGeometry()
+        self._content_layout.activate()
+        for section in self._sections:
+            section.prepare_for_focus()
+        self.content.updateGeometry()
+        if preserve_scroll:
+            self._restore_scroll()
+            self._scroll_restore_left = 2
+            self._scroll_restore_timer.start(0)
+        else:
+            self.scroll.verticalScrollBar().setValue(0)
+
+    def _capture_scroll_anchor(self) -> tuple[str, str, int] | None:
+        viewport = self.scroll.viewport()
+        for section in self._sections:
+            title = section.title_label.text()
+            for entry, card in zip(
+                section.entries, section._tiles, strict=False
+            ):
+                pos = card.mapTo(viewport, QPoint(0, 0))
+                if pos.y() + card.height() > 0:
+                    return title, section.entry_key(entry), pos.y()
+        return None
+
+    def _anchor_tile(
+        self, anchor: tuple[str, str, int]
+    ) -> QWidget | None:
+        title, key, _offset = anchor
+        for section in self._sections:
+            if section.title_label.text() != title:
+                continue
+            for entry, card in zip(
+                section.entries, section._tiles, strict=False
+            ):
+                if section.entry_key(entry) == key:
+                    return card
+        return None
+
+    def _on_scroll_changed(self, value: int) -> None:
+        if self._restoring_scroll:
+            return
+        bar = self.scroll.verticalScrollBar()
+        self._saved_scroll = max(0, int(value))
+        self._at_bottom = (
+            bar.maximum() > 0 and int(value) >= bar.maximum() - 2
+        )
+
+    def _restore_scroll(self) -> None:
+        bar = self.scroll.verticalScrollBar()
+        if self._at_bottom:
+            target = bar.maximum()
+        else:
+            target = min(self._saved_scroll, bar.maximum())
+            if self._scroll_anchor is not None:
+                card = self._anchor_tile(self._scroll_anchor)
+                if card is not None:
+                    viewport = self.scroll.viewport()
+                    pos = card.mapTo(viewport, QPoint(0, 0))
+                    target = (
+                        bar.value() + pos.y() - self._scroll_anchor[2]
+                    )
+        bar.setValue(max(0, min(target, bar.maximum())))
+
+    def _step_scroll_restore(self) -> None:
+        if self._scroll_restore_left <= 0:
+            self._restoring_scroll = False
+            return
+        self._restore_scroll()
+        self._scroll_restore_left -= 1
+        if self._scroll_restore_left <= 0:
+            self._restoring_scroll = False
+            return
+        self._scroll_restore_timer.start(50)
+
+    def prepare_for_focus(self) -> None:
+        self._scroll_restore_timer.stop()
+        self._scroll_restore_left = 0
+        self._restoring_scroll = False
+        self.content.updateGeometry()
+        self._content_layout.activate()
+        for section in self._sections:
+            section.prepare_for_focus()
+        self.content.updateGeometry()
+        self._content_layout.activate()
+
+    def scroll_to_track(
+        self, track_id: int, animated: bool | None = True
+    ) -> bool:
+        card = self._track_cards.get(int(track_id))
+        if card is None:
+            return False
+        self.prepare_for_focus()
+        bar = self.scroll.verticalScrollBar()
+        viewport = self.scroll.viewport()
+        pos = card.mapTo(self.content, QPoint(0, 0))
+        target = (
+            pos.y()
+            + card.height() // 2
+            - max(1, viewport.height()) // 2
+        )
+        bar.setValue(max(bar.minimum(), min(bar.maximum(), target)))
+        return True
+
+    def set_tile_target(self, target: int) -> None:
+        target = max(LAZY_TILE_MIN, min(LAZY_TILE_MAX, int(target)))
+        if target == self._tile_target:
+            return
+        self._tile_target = target
+        for section in self._sections:
+            section.set_tile_target(target)
+
+    def set_current(self, track_id: int | None) -> None:
+        self._current_id = None if track_id is None else int(track_id)
+        self._apply_playback()
+
+    def set_playing(self, playing: bool) -> None:
+        self._playing = bool(playing)
+        self._apply_playback()
+
+    def set_playback(
+        self, track_id: int | None, playing: bool
+    ) -> None:
+        new_id = None if track_id is None else int(track_id)
+        new_playing = bool(playing)
+        if new_id == self._current_id and new_playing == self._playing:
+            return
+        self._current_id = new_id
+        self._playing = new_playing
+        self._apply_playback()
+
+    def _apply_playback(self) -> None:
+        for track_id, card in self._track_cards.items():
+            current = track_id == self._current_id
+            card.set_current(current)
+            card.set_playing(current and self._playing)
+        for section in self._sections:
+            if section.kind == "albums":
+                for album in section.entries:
+                    card = self._album_cards.get(album.key)
+                    if card is not None:
+                        card.set_playback(
+                            self._contains_track(album.track_ids),
+                            self._playing,
+                        )
+            elif section.kind == "artists":
+                for artist in section.entries:
+                    card = self._artist_cards.get(artist.key)
+                    if card is not None:
+                        card.set_playback(
+                            self._contains_track(artist.track_ids),
+                            self._playing,
+                        )
+
+    def set_bookmarked_tracks(self, ids) -> None:
+        self._bookmarked_tracks = {
+            int(value) for value in (ids or [])
+        }
+        for track_id, card in self._track_cards.items():
+            card.set_bookmarked(track_id in self._bookmarked_tracks)
+
+    def set_bookmarked_track(
+        self, track_id: int, bookmarked: bool
+    ) -> None:
+        track_id = int(track_id)
+        if bookmarked:
+            self._bookmarked_tracks.add(track_id)
+        else:
+            self._bookmarked_tracks.discard(track_id)
+        card = self._track_cards.get(track_id)
+        if card is not None:
+            card.set_bookmarked(bool(bookmarked))
+
+    def set_bookmarked_albums(self, keys) -> None:
+        self._bookmarked_albums = {
+            str(value) for value in (keys or []) if str(value)
+        }
+        for key, card in self._album_cards.items():
+            card.set_bookmarked(key in self._bookmarked_albums)
+
+    def set_bookmarked_artists(self, keys) -> None:
+        self._bookmarked_artists = {
+            str(value) for value in (keys or []) if str(value)
+        }
+        for key, card in self._artist_cards.items():
+            card.set_bookmarked(key in self._bookmarked_artists)
+
+    def set_liked_callback(self, liked) -> None:  # noqa: ANN001
+        self._liked_callback = liked
+        self._liked_override.clear()
+        self._sync_likes()
+
+    def set_liked(self, track_id: int, liked: bool) -> None:
+        track_id = int(track_id)
+        self._liked_override[track_id] = bool(liked)
+        card = self._track_cards.get(track_id)
+        if card is not None:
+            card.set_liked(liked)
+
+    def _sync_likes(self) -> None:
+        for track_id, card in self._track_cards.items():
+            card.set_liked(self._is_liked(track_id))
+
+    def set_likes_enabled(self, enabled: bool) -> None:
+        self._likes_enabled = bool(enabled)
+        for card in self._track_cards.values():
+            card.set_likes_enabled(self._likes_enabled)
+
+    def set_likes_visible(self, visible: bool) -> None:
+        self._likes_visible = bool(visible)
+        for card in self._track_cards.values():
+            card.set_likes_visible(self._likes_visible)
+
+    def set_downloaded_ids(self, ids) -> None:
+        self._downloaded_ids = {int(value) for value in (ids or [])}
+        for track_id in self._downloaded_ids:
+            self._downloading_ids.discard(track_id)
+        for track_id, card in self._track_cards.items():
+            card.set_downloading(track_id in self._downloading_ids)
+            card.set_downloaded(track_id in self._downloaded_ids)
+
+    def set_downloading(self, track_id: int, downloading: bool) -> None:
+        track_id = int(track_id)
+        if downloading:
+            self._downloading_ids.add(track_id)
+        else:
+            self._downloading_ids.discard(track_id)
+        card = self._track_cards.get(track_id)
+        if card is not None:
+            card.set_downloading(downloading)
+
+    def mark_downloaded(self, track_id: int) -> None:
+        track_id = int(track_id)
+        self._downloaded_ids.add(track_id)
+        self._downloading_ids.discard(track_id)
+        card = self._track_cards.get(track_id)
+        if card is not None:
+            card.mark_downloaded()
+
+    def reset_download(self, track_id: int) -> None:
+        track_id = int(track_id)
+        self._downloading_ids.discard(track_id)
+        card = self._track_cards.get(track_id)
+        if card is not None:
+            card.reset_download()
+
+
 class TrackPage(QWidget):
     """«Звёзды»: список, плитки альбомов и плитки исполнителей."""
 
@@ -1457,6 +2108,8 @@ class TrackPage(QWidget):
         self._bookmarked_tracks: set[int] = set()
         self._bookmarked_albums: set[str] = set()
         self._bookmarked_artists: set[str] = set()
+        self._bookmark_icons_albums: set[str] = set()
+        self._bookmark_icons_artists: set[str] = set()
         self._bookmarks_only = False
         self._search_query = ""
         self._tiles_in_groups = False
@@ -1535,6 +2188,7 @@ class TrackPage(QWidget):
         self.artists_grid_page = LikesGridPage(loader, self)
         self.artist_grid_page = LikesGridPage(loader, self)
         self.cover_page = TrackCoverPage(loader, self)
+        self.bookmarks_view = LikesBookmarksView(loader, self)
 
         self.list_page = QWidget(self.stack)
         list_layout = QVBoxLayout(self.list_page)
@@ -1561,6 +2215,7 @@ class TrackPage(QWidget):
         self.list = LikesListProxy(self)
         self.list.set_group(self.group_list)
         self.list.set_cover(self.cover_page)
+        self.list.set_bookmarks(self.bookmarks_view)
 
         self.stack.addWidget(self.loading_label)
         self.stack.addWidget(self.list_page)
@@ -1569,6 +2224,7 @@ class TrackPage(QWidget):
         self.stack.addWidget(self.artists_grid_page)
         self.stack.addWidget(self.artist_grid_page)
         self.stack.addWidget(self.cover_page)
+        self.stack.addWidget(self.bookmarks_view)
         layout.addWidget(self.stack, 1)
 
         self.grid_page.backRequested.connect(self.go_back)
@@ -1592,6 +2248,28 @@ class TrackPage(QWidget):
                 int(track.id), bool(value)
             )
         )
+        self.bookmarks_view.playRequested.connect(
+            self.list.playRequested.emit
+        )
+        self.bookmarks_view.likeRequested.connect(
+            self.list.likeRequested.emit
+        )
+        self.bookmarks_view.downloadRequested.connect(
+            lambda track: self.list.downloadRequested.emit(track, None)
+        )
+        self.bookmarks_view.bookmarkTrackRequested.connect(
+            lambda track, value: self.bookmarkTrackRequested.emit(
+                int(track.id), bool(value)
+            )
+        )
+        self.bookmarks_view.bookmarkAlbumRequested.connect(
+            self.bookmarkAlbumRequested.emit
+        )
+        self.bookmarks_view.bookmarkArtistRequested.connect(
+            self.bookmarkArtistRequested.emit
+        )
+        self.bookmarks_view.albumRequested.connect(self.open_album)
+        self.bookmarks_view.artistRequested.connect(self.open_artist)
         for grid in (
             self.grid_page,
             self.artists_grid_page,
@@ -1611,6 +2289,10 @@ class TrackPage(QWidget):
         return self._view_mode
 
     @property
+    def bookmarks_only(self) -> bool:
+        return bool(getattr(self, "_bookmarks_only", False))
+
+    @property
     def uses_group(self) -> bool:
         return (
             self.stack.currentWidget() is self.list_page
@@ -1619,6 +2301,12 @@ class TrackPage(QWidget):
 
     @property
     def playback_tracks(self) -> list[Track]:
+        bookmarks = getattr(self, "bookmarks_view", None)
+        if (
+            bookmarks is not None
+            and self.stack.currentWidget() is bookmarks
+        ):
+            return bookmarks.track_tracks
         if self.stack.currentWidget() is self.cover_page:
             return self.cover_page.tracks
         if self.uses_group:
@@ -1637,6 +2325,7 @@ class TrackPage(QWidget):
             self.artist_grid_page,
         ):
             page.set_playback(track_id, playing)
+        self.bookmarks_view.set_playback(track_id, playing)
 
     def has_pending_focus(self) -> bool:
         return self._pending_focus_id is not None
@@ -1672,6 +2361,11 @@ class TrackPage(QWidget):
             prepare = getattr(listing, "prepare_for_focus", None)
             if callable(prepare):
                 prepare()
+        elif (
+            getattr(self, "bookmarks_view", None) is not None
+            and current is self.bookmarks_view
+        ):
+            self.bookmarks_view.prepare_for_focus()
         else:
             grid = getattr(current, "grid_view", None)
             if grid is not None:
@@ -1695,6 +2389,11 @@ class TrackPage(QWidget):
         current = self.stack.currentWidget()
         if current is self.loading_label:
             return False
+        if (
+            getattr(self, "bookmarks_view", None) is not None
+            and current is self.bookmarks_view
+        ):
+            return True
         listing = None
         grid = None
         if current is self.list_page:
@@ -1775,6 +2474,11 @@ class TrackPage(QWidget):
                         album_key, animated=animated
                     )
             return
+        if self.bookmarks_only:
+            self.bookmarks_view.scroll_to_track(
+                track_id, animated=animated
+            )
+            return
         if self._view_mode == "cover":
             self.cover_page.scroll_to_track(
                 track_id, animated=animated
@@ -1822,6 +2526,9 @@ class TrackPage(QWidget):
             self.cover_page,
         ):
             page.grid_view.set_tile_target(value)
+        bookmarks = getattr(self, "bookmarks_view", None)
+        if bookmarks is not None:
+            bookmarks.set_tile_target(value)
         self.tileSizeChanged.emit(value)
         self._schedule_focus_current(animated=False)
 
@@ -1862,12 +2569,20 @@ class TrackPage(QWidget):
         self._bookmarked_artists = {
             str(value) for value in (artists or []) if str(value)
         }
+        self._bookmark_icons_albums = set(self._bookmarked_albums)
+        self._bookmark_icons_artists = set(self._bookmarked_artists)
         if only is not None:
             self._bookmarks_only = bool(only)
         self.list.set_bookmarked_ids(self._bookmarked_tracks)
         self.grid_page.sync_bookmarks(self._bookmarked_albums)
         self.artist_grid_page.sync_bookmarks(self._bookmarked_albums)
         self.artists_grid_page.sync_bookmarks(self._bookmarked_artists)
+        self.bookmarks_view.set_bookmarked_albums(
+            self._bookmark_icons_albums
+        )
+        self.bookmarks_view.set_bookmarked_artists(
+            self._bookmark_icons_artists
+        )
         self.render()
 
     def apply_bookmark(
@@ -1901,8 +2616,10 @@ class TrackPage(QWidget):
             icon_keys = set(self._bookmarked_albums)
             if keep_visible and not enabled:
                 icon_keys.discard(key)
+            self._bookmark_icons_albums = set(icon_keys)
             self.grid_page.sync_bookmarks(icon_keys)
             self.artist_grid_page.sync_bookmarks(icon_keys)
+            self.bookmarks_view.set_bookmarked_albums(icon_keys)
         elif kind == "artists":
             key = str(value)
             if enabled:
@@ -1912,8 +2629,10 @@ class TrackPage(QWidget):
             icon_keys = set(self._bookmarked_artists)
             if keep_visible and not enabled:
                 icon_keys.discard(key)
+            self._bookmark_icons_artists = set(icon_keys)
             self.artists_grid_page.sync_bookmarks(icon_keys)
-        if self._bookmarks_only:
+            self.bookmarks_view.set_bookmarked_artists(icon_keys)
+        if self._bookmarks_only and not (keep_visible and not enabled):
             self.render()
 
     def set_bookmarks_only(
@@ -2036,7 +2755,11 @@ class TrackPage(QWidget):
         if self._group_source_is_all:
             self._groups = build_likes_groups(self._group_tracks)
             self._repair_navigation()
-            if self._view_mode != "list" or self._nav_stack:
+            if (
+                self.bookmarks_only
+                or self._view_mode != "list"
+                or self._nav_stack
+            ):
                 self.render()
 
     def on_root_reset(self) -> None:
@@ -2044,7 +2767,7 @@ class TrackPage(QWidget):
         if not self._group_source_is_all:
             self._groups = build_likes_groups(self.root_list.tracks)
             self._repair_navigation()
-            if self._view_mode != "list":
+            if self.bookmarks_only or self._view_mode != "list":
                 self.render()
 
     def on_root_changed(self) -> None:
@@ -2052,7 +2775,7 @@ class TrackPage(QWidget):
         if not self._group_source_is_all:
             self._groups = build_likes_groups(self.root_list.tracks)
             self._repair_navigation()
-            if self._view_mode != "list":
+            if self.bookmarks_only or self._view_mode != "list":
                 self.render()
 
     def _repair_navigation(self) -> None:
@@ -2082,7 +2805,9 @@ class TrackPage(QWidget):
             else:
                 self._render_artist(key)
             return
-        if self._view_mode == "albums":
+        if self.bookmarks_only:
+            self._render_bookmarks_root()
+        elif self._view_mode == "albums":
             self._render_albums_root()
         elif self._view_mode == "artists":
             self._render_artists_root()
@@ -2090,6 +2815,95 @@ class TrackPage(QWidget):
             self._render_covers_root()
         else:
             self._render_list_root()
+
+    @staticmethod
+    def _bookmarks_total_text(
+        tracks: list, albums: list, artists: list
+    ) -> str:
+        parts: list[str] = []
+        if tracks:
+            count = len(tracks)
+            parts.append(
+                f"{count} {_plural(count, 'трек', 'трека', 'треков')}"
+            )
+        if albums:
+            count = len(albums)
+            parts.append(
+                f"{count} {_plural(count, 'альбом', 'альбома', 'альбомов')}"
+            )
+        if artists:
+            count = len(artists)
+            parts.append(
+                f"{count} "
+                f"{_plural(count, 'исполнитель', 'исполнителя', 'исполнителей')}"
+            )
+        return " · ".join(parts)
+
+    def _render_bookmarks_root(self) -> None:
+        self._notify_tracks_view(False)
+        tracks = self._bookmarked_root_tracks()
+        if self._search_query:
+            tracks = [
+                track
+                for track in tracks
+                if self._track_matches_search(track)
+            ]
+        albums = [
+            album
+            for album in self._groups.sorted_albums()
+            if album.key in self._bookmarked_albums
+        ]
+        if self._search_query:
+            albums = [
+                album
+                for album in albums
+                if self._album_matches_search(album)
+            ]
+        artists = [
+            artist
+            for artist in self._groups.sorted_artists()
+            if artist.key in self._bookmarked_artists
+        ]
+        if self._search_query:
+            artists = [
+                artist
+                for artist in artists
+                if self._artist_matches_search(artist)
+            ]
+        if not (tracks or albums or artists):
+            self.total_label.setText("")
+            self.bookmarks_view.set_content([], [], [])
+            if self._search_query:
+                self.show_empty(
+                    "Ничего не найдено",
+                    "Попробуйте изменить запрос.",
+                )
+            else:
+                self.show_empty(
+                    "В закладках пусто",
+                    "Отметьте трек, альбом или исполнителя закладкой — "
+                    "они появятся здесь.",
+                )
+            return
+        preserve_scroll = (
+            self.stack.currentWidget() is self.bookmarks_view
+            and self.bookmarks_view.isVisible()
+        )
+        self.bookmarks_view.set_content(
+            tracks,
+            albums,
+            artists,
+            preserve_scroll=preserve_scroll,
+        )
+        self.stack.setCurrentWidget(self.bookmarks_view)
+        summary = self._bookmarks_total_text(tracks, albums, artists)
+        self.total_label.setText(
+            f"Найдено: {summary}" if self._search_query else summary
+        )
+        self.view_button.show()
+        self.back_button.hide()
+        self._place_top_buttons()
+        self._schedule_top_buttons()
 
     def _render_list_root(self) -> None:
         self._notify_tracks_view(True)
@@ -4012,6 +4826,7 @@ class MainPage(QWidget):
         self._guest_orbit_track = None
 
         self._likes_all_tracks: list[Track] = []
+        self._likes_all_loaded = False
         self._likes_all_loading = False
         self._likes_all_request = 0
         self._echo_tracks: list[Track] = []
@@ -4559,6 +5374,7 @@ class MainPage(QWidget):
         self._cancel_bookmark_removals()
         self.disk_page.clear_pending_bookmark_removals()
         self._likes_all_tracks = []
+        self._likes_all_loaded = False
         self._likes_all_loading = False
         self._likes_all_request += 1
         self._likes_offset = 0
@@ -5035,7 +5851,10 @@ class MainPage(QWidget):
             return
 
     def _likes_groups_required(self) -> bool:
-        return self.likes_page.view_mode not in {"list", "cover"}
+        return (
+            self.likes_page.bookmarks_only
+            or self.likes_page.view_mode not in {"list", "cover"}
+        )
 
     def _likes_waiting_for_data(self) -> bool:
         return bool(
@@ -5082,7 +5901,7 @@ class MainPage(QWidget):
         if not self.likes_page.list.tracks:
             return
         if self._likes_groups_required():
-            if not self._likes_all_tracks:
+            if not self._likes_all_loaded:
                 self._ensure_likes_groups()
                 if self._likes_waiting_for_data():
                     self._show_likes_loading()
@@ -6586,6 +7405,7 @@ class MainPage(QWidget):
         self._likes_offset = 0
         self._feed_wanted = True
         self._likes_all_tracks = []
+        self._likes_all_loaded = False
         self._likes_all_loading = False
         self._likes_all_request += 1
         self._load_likes_ids()
@@ -6603,7 +7423,7 @@ class MainPage(QWidget):
 
     def _on_likes_view_changed(self, mode: str) -> None:
         self.settings.likes_view = mode
-        if mode == "list":
+        if mode == "list" and not self.likes_page.bookmarks_only:
             return
         self._ensure_likes_groups()
 
@@ -6621,6 +7441,14 @@ class MainPage(QWidget):
 
     def _on_bookmarks_filter_changed(self, only: bool) -> None:
         self.settings.likes_bookmarks_only = bool(only)
+        if (
+            only
+            and self._likes_groups_required()
+            and not self._likes_all_loaded
+        ):
+            self._ensure_likes_groups()
+            if self._mode == "likes" and self._likes_waiting_for_data():
+                self._show_likes_loading()
 
     @staticmethod
     def _normalized_local_path(path) -> str:  # noqa: ANN001
@@ -7273,9 +8101,10 @@ class MainPage(QWidget):
         if self.offline:
             tracks = list(self.likes_page.list.tracks)
             self._likes_all_tracks = tracks
+            self._likes_all_loaded = True
             self.likes_page.set_group_tracks(tracks)
             return
-        if self._likes_all_tracks and not force:
+        if self._likes_all_loaded and not force:
             self.likes_page.set_group_tracks(self._likes_all_tracks)
             return
         if self._likes_all_loading:
@@ -7283,7 +8112,9 @@ class MainPage(QWidget):
         ids = list(self._like_ids)
         if not ids:
             # Список id ещё не пришёл: показываем то, что уже загружено.
-            self.likes_page.set_group_tracks(self.likes_page.list.tracks)
+            self._likes_all_tracks = list(self.likes_page.list.tracks)
+            self._likes_all_loaded = True
+            self.likes_page.set_group_tracks(self._likes_all_tracks)
             return
 
         self._likes_all_loading = True
@@ -7310,6 +8141,7 @@ class MainPage(QWidget):
         ):
             return
         self._likes_all_loading = False
+        self._likes_all_loaded = True
         self._likes_all_tracks = list(tracks or [])
         if self._mode == "likes":
             self._finish_likes_render()
@@ -7326,6 +8158,7 @@ class MainPage(QWidget):
         ):
             return
         self._likes_all_loading = False
+        self._likes_all_loaded = True
         if not self._likes_all_tracks:
             self._likes_all_tracks = list(self.likes_page.list.tracks)
         if self._mode == "likes":
@@ -7336,6 +8169,7 @@ class MainPage(QWidget):
 
     def _apply_likes_groups(self, tracks) -> None:
         self._likes_all_tracks = list(tracks or [])
+        self._likes_all_loaded = True
         if self._likes_groups_required():
             self.likes_page.set_group_tracks(self._likes_all_tracks)
 
@@ -7478,7 +8312,7 @@ class MainPage(QWidget):
             self._startup_liked_snapshot, ids, generation
         )
         self._maybe_startup_likes_download()
-        if self.likes_page.view_mode != "list":
+        if self._likes_groups_required():
             self._ensure_likes_groups()
 
     def _load_likes(self, reset: bool = False, append: bool = False) -> None:
@@ -7561,14 +8395,14 @@ class MainPage(QWidget):
             ):
                 self._select_likes_track_paused(tracks[0])
         if self.likes_page.list.tracks:
-            if self._likes_groups_required():
-                if (
-                    not self._likes_all_loading
-                    and not self._likes_all_tracks
-                ):
-                    self._likes_all_tracks = list(tracks)
-            else:
-                self._likes_all_tracks = list(tracks)
+            if not self._likes_groups_required():
+                self._likes_all_tracks = list(
+                    self.likes_page.list.tracks
+                )
+                self._likes_all_loaded = bool(
+                    self._like_ids
+                    and self._likes_offset >= len(self._like_ids)
+                )
             self._finish_likes_render()
         else:
             self.likes_page.show_empty(
@@ -7975,6 +8809,7 @@ class MainPage(QWidget):
         self._likes_started = False
         self._likes_offset = 0
         self._likes_all_tracks = []
+        self._likes_all_loaded = False
         self._likes_all_loading = False
         self._likes_all_request += 1
         if self._dl_active:
@@ -8091,6 +8926,7 @@ class MainPage(QWidget):
         self._likes_started = False
         self._likes_offset = 0
         self._likes_all_tracks = []
+        self._likes_all_loaded = False
         self._likes_all_loading = False
         self._likes_all_request += 1
         self._offline_pool = []
