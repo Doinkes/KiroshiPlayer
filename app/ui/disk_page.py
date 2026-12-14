@@ -117,6 +117,15 @@ def _album_key(track: DiskTrack) -> str:
     return f"{artist.casefold()}|{album.casefold()}"
 
 
+def _artist_key(track: DiskTrack) -> str:
+    artist = (
+        track.artists[0].name
+        if track.artists
+        else "Неизвестный исполнитель"
+    )
+    return artist.casefold()
+
+
 class ElidedLabel(QLabel):
     """Однострочный текст с многоточием и полным текстом в подсказке."""
 
@@ -2081,13 +2090,138 @@ class DiskPage(QWidget):
             ),
         )
 
+    def _group_for_track(
+        self, mode: str, track: DiskTrack
+    ) -> DiskGroup | None:
+        key = _album_key(track) if mode == "albums" else _artist_key(track)
+        track_key = _track_key(track)
+        for group in self._all_groups(mode):
+            if group.key != key:
+                continue
+            if any(
+                _track_key(item) == track_key for item in group.tracks
+            ):
+                return group
+        return None
+
+    def _focus_album_track(
+        self, track: DiskTrack, animated: bool | None
+    ) -> None:
+        track_id = int(track.id)
+        group = self._group_for_track("albums", track)
+        if group is None:
+            self.reveal_track(track_id, animated=animated)
+            return
+        top = self._nav_stack[-1] if self._nav_stack else None
+        if (
+            top is not None
+            and top[0] == "group"
+            and top[1] == "albums"
+            and top[4] == group.key
+        ):
+            self.reveal_track(track_id, animated=animated)
+            return
+        self._nav_stack = [
+            (
+                "group",
+                "albums",
+                group.title,
+                list(group.tracks),
+                group.key,
+                "album",
+            )
+        ]
+        self._save_nav_state()
+        self._render()
+        self.reveal_track(track_id, animated=animated)
+
+    def _focus_artist_track(
+        self, track: DiskTrack, animated: bool | None
+    ) -> None:
+        track_id = int(track.id)
+        artist = self._group_for_track("artists", track)
+        if artist is None:
+            self.reveal_track(track_id, animated=animated)
+            return
+        albums = group_tracks(
+            list(artist.tracks),
+            "albums",
+            self._settings.disk_music_dir,
+        )
+        album_key = _album_key(track)
+        album = next(
+            (
+                item
+                for item in albums
+                if item.key == album_key
+                and any(
+                    _track_key(candidate) == _track_key(track)
+                    for candidate in item.tracks
+                )
+            ),
+            None,
+        )
+        nav: list[tuple] = [
+            (
+                "artist_albums",
+                artist.title,
+                list(artist.tracks),
+                artist.key,
+                albums,
+            )
+        ]
+        if album is not None:
+            nav.append(
+                (
+                    "group",
+                    "albums",
+                    album.title,
+                    list(album.tracks),
+                    album.key,
+                    "album",
+                )
+            )
+        if self._nav_matches(nav):
+            self.reveal_track(track_id, animated=animated)
+            return
+        self._nav_stack = nav
+        self._save_nav_state()
+        self._render()
+        self.reveal_track(track_id, animated=animated)
+
+    def _nav_matches(self, nav: list[tuple]) -> bool:
+        if len(self._nav_stack) != len(nav):
+            return False
+        for current, target in zip(self._nav_stack, nav, strict=False):
+            if current[0] != target[0]:
+                return False
+            if current[0] == "artist_albums" and current[3] != target[3]:
+                return False
+            if current[0] == "group" and (
+                current[1] != target[1] or current[4] != target[4]
+            ):
+                return False
+        return True
+
     def focus_track(
         self, track, animated: bool | None = None
     ) -> None:  # noqa: ANN001
-        """Открывает папки трека и центрирует его в списке."""
+        """Открывает категорию или папки трека и центрирует его в списке."""
         if track is None or not self._tracks:
             return
         track_id = int(track.id)
+        if self._view_mode == "albums":
+            if self._settings.disk_bookmarks_only:
+                self.reveal_track(track_id, animated=animated)
+            else:
+                self._focus_album_track(track, animated)
+            return
+        if self._view_mode == "artists":
+            if self._settings.disk_bookmarks_only:
+                self.reveal_track(track_id, animated=animated)
+            else:
+                self._focus_artist_track(track, animated)
+            return
         if self._view_mode != "folders":
             self.reveal_track(track_id, animated=animated)
             return
