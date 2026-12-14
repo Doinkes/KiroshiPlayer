@@ -9753,6 +9753,20 @@ class MainPage(QWidget):
         else:
             self._play_local_orbit_track(target, force=True)
 
+    def _local_orbit_owns_audio(self) -> bool:
+        """Сейчас звучит именно локальная орбита (в т.ч. показанная на диске)."""
+        return bool(
+            self._local_orbit_active
+            and self.player.has_source
+            and (
+                self._player_context == "local"
+                or (
+                    self._play_context == "local"
+                    and self._audio_context == "local"
+                )
+            )
+        )
+
     def _local_next(
         self, automatic: bool = False, background: bool = False
     ) -> None:
@@ -10900,6 +10914,9 @@ class MainPage(QWidget):
             # следующий трек берём из shuffle-очереди, не покидая её.
             self._advance_orbit_shuffle(True, background=True)
             return
+        if self._local_orbit_owns_audio() and self._mode in {"disk", "wave"}:
+            self._local_next(automatic, background=background)
+            return
         if _audio_context_visible_for(self) and self._audio_track is not None:
             # Карточка могла отстать от звука: листаем от играющего трека.
             self._current = self._audio_track
@@ -11037,6 +11054,9 @@ class MainPage(QWidget):
     def _prev_track(self, background: bool = False) -> None:
         if _shuffle_in_likes_view_for(self):
             self._advance_orbit_shuffle(False, background=True)
+            return
+        if self._local_orbit_owns_audio() and self._mode in {"disk", "wave"}:
+            self._local_prev(background=background)
             return
         if _audio_context_visible_for(self) and self._audio_track is not None:
             self._current = self._audio_track
