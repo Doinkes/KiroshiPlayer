@@ -9491,15 +9491,32 @@ class MainPage(QWidget):
         self._start_local_orbit(tracks)
 
     def _shuffle_current_view_in_orbit(self) -> None:
-        """Отправляет текущую папку/альбомы/исполнителей в орбиту с перемешиванием."""
+        """Отправляет текущую папку/список/альбомы/исполнителей в орбиту."""
         page = self.disk_page
-        if page._view_mode == "folders":
+        top = page._nav_stack[-1] if page._nav_stack else None
+        track_list = bool(
+            page._view_mode in {"cover", "list"}
+            or (
+                top is not None
+                and top[0]
+                in {"folder_tracks", "group", "artist_albums", "search"}
+            )
+        )
+        recursive = False
+        if track_list:
+            folder = None
+            tracks = list(page.playback_tracks)
+        elif page._view_mode == "folders":
             folder = page.current_folder()
             tracks = (
-                page.orbit_tracks_for_folder(folder, True)
+                page.orbit_tracks_for_folder(folder, False)
                 if folder is not None
                 else []
             )
+            if not tracks and folder is not None:
+                # В папке только подпапки — берём всё вложенное.
+                tracks = page.orbit_tracks_for_folder(folder, True)
+                recursive = True
         else:
             folder = None
             tracks = list(page.playback_tracks)
@@ -9508,7 +9525,7 @@ class MainPage(QWidget):
             self._toast("В этом разделе нет треков")
             return
         self._local_orbit_folder = folder
-        self._local_orbit_recursive = folder is not None
+        self._local_orbit_recursive = recursive
         self._disk_repeat_mode = "shuffle"
         self._disk_shuffle_queue = []
         self._disk_shuffle_index = -1
