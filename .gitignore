@@ -1,12 +1,29 @@
 # Python
 __pycache__/
 *.py[cod]
+*.egg-info/
 .venv/
 .venv.*/
+venv/
 .pytest_cache/
 .ruff_cache/
 
 # Сборка
 build/
 dist/
+*.manifest
 *.log
+
+# Локальные тесты и отладка — в репозиторий не попадают
+tests/
+
+# Секреты и окружение
+.env
+.env.*
+
+# IDE
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
