@@ -2121,6 +2121,7 @@ class DiskPage(QWidget):
         ):
             self.reveal_track(track_id, animated=animated)
             return
+        self._cancel_pending_build()
         self._nav_stack = [
             (
                 "group",
@@ -2184,6 +2185,7 @@ class DiskPage(QWidget):
         if self._nav_matches(nav):
             self.reveal_track(track_id, animated=animated)
             return
+        self._cancel_pending_build()
         self._nav_stack = nav
         self._save_nav_state()
         self._render()
@@ -2202,6 +2204,14 @@ class DiskPage(QWidget):
             ):
                 return False
         return True
+
+    def _cancel_pending_build(self) -> None:
+        """Отменяет фоновую сборку плиток, если фокус уже открыл трек."""
+        self._build_token += 1
+        self._busy_delay.stop()
+        self._busy_pending = None
+        self.busy.stop()
+        self._release_view_freeze()
 
     def focus_track(
         self, track, animated: bool | None = None
@@ -2263,6 +2273,7 @@ class DiskPage(QWidget):
                 tracks,
             )
         )
+        self._cancel_pending_build()
         self._nav_stack = nav
         self._save_nav_state()
         self._render()
