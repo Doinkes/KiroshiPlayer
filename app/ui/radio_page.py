@@ -1575,6 +1575,7 @@ class RadioPage(QWidget):
         self._repeat = False
         self._repeat_mode = "off"
         self._local_repeat = False
+        self._orbit_shuffle_cycle = False
         self.timer_button = RoundButton(
             "timer", 34, "", style="bare", parent=self
         )
@@ -5085,6 +5086,9 @@ class RadioPage(QWidget):
     def set_local_repeat_enabled(self, enabled: bool) -> None:
         self._local_repeat = bool(enabled)
 
+    def set_orbit_shuffle_enabled(self, enabled: bool) -> None:
+        self._orbit_shuffle_cycle = bool(enabled)
+
     def set_repeat_mode(self, mode: str) -> None:
         if mode not in {"off", "track", "folder", "shuffle"}:
             mode = "off"
@@ -5125,7 +5129,8 @@ class RadioPage(QWidget):
                 index = 0
             mode = order[(index + 1) % len(order)]
         elif self._active_tab == "likes" or (
-            self._active_tab == "wave" and self._offline_mode
+            self._active_tab == "wave"
+            and (self._offline_mode or self._orbit_shuffle_cycle)
         ):
             order = ("off", "track", "shuffle")
             try:

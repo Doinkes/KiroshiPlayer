@@ -4740,7 +4740,7 @@ class MainPage(QWidget):
         self._offline_pool: list[Track] = []
         self._offline_queue: list[Track] = []
         self._offline_index = -1
-        self._offline_shuffle = False
+        self._offline_shuffle = True
         self._orbit_shuffle_active = False
         self._orbit_shuffle_pool: list[Track] = []
         self._orbit_shuffle_queue: list[Track] = []
@@ -5438,7 +5438,7 @@ class MainPage(QWidget):
         self._offline_pool = []
         self._offline_queue = []
         self._offline_index = -1
-        self._offline_shuffle = False
+        self._offline_shuffle = True
         self._last_offline_artist = ""
         self._orbit_shuffle_active = False
         self._orbit_shuffle_pool = []
@@ -6776,8 +6776,7 @@ class MainPage(QWidget):
 
     def _restore_wave_ui(self) -> None:
         self.radio_page.set_ambient_enabled(True)
-        self.radio_page.set_local_repeat_enabled(False)
-        self.radio_page.set_repeat_mode(self._orbit_repeat_mode())
+        self._sync_orbit_repeat_ui()
         self._play_context = "wave"
         track = self._wave_track
         if track is None and self._wave_tracks:
@@ -8775,6 +8774,13 @@ class MainPage(QWidget):
             )
         )
 
+    def _orbit_shuffle_cycle_active(self) -> bool:
+        return bool(
+            getattr(self, "offline", False)
+            or getattr(self, "_orbit_shuffle_active", False)
+            or getattr(self, "_orbit_shuffle_pool", None)
+        )
+
     def _sync_orbit_repeat_ui(self) -> None:
         radio = getattr(self, "radio_page", None)
         if radio is None or getattr(radio, "_local_orbit", False):
@@ -8782,9 +8788,40 @@ class MainPage(QWidget):
         set_local_repeat = getattr(radio, "set_local_repeat_enabled", None)
         if callable(set_local_repeat):
             set_local_repeat(False)
+        set_shuffle_cycle = getattr(
+            radio, "set_orbit_shuffle_enabled", None
+        )
+        if callable(set_shuffle_cycle):
+            set_shuffle_cycle(self._orbit_shuffle_cycle_active())
         set_repeat_mode = getattr(radio, "set_repeat_mode", None)
         if callable(set_repeat_mode):
             set_repeat_mode(self._orbit_repeat_mode())
+
+    def _rebuild_orbit_shuffle_queue(self, pool, current) -> None:  # noqa: ANN001
+        pool = list(pool or [])
+        if not pool:
+            self._orbit_shuffle_active = False
+            return
+        index = self._find_index(pool, current) if current is not None else -1
+        if index >= 0:
+            rest = [
+                item
+                for position, item in enumerate(pool)
+                if position != index
+            ]
+            random.shuffle(rest)
+            queue = [pool[index], *rest]
+            queue_index = 0
+        else:
+            queue = pool
+            random.shuffle(queue)
+            queue_index = 0
+        self._orbit_shuffle_queue = queue
+        self._orbit_shuffle_index = queue_index
+        self._orbit_shuffle_active = True
+        self._wave_tracks = list(queue)
+        if current is not None:
+            self._wave_track = current
 
     def _rebuild_offline_queue(self) -> None:
         pool = list(self._offline_pool)
@@ -8929,7 +8966,10 @@ class MainPage(QWidget):
         preserve_local_orbit = self._local_orbit_in_use()
         self.offline = True
         self._orbit_shuffle_active = False
-        self._offline_shuffle = False
+        self._orbit_shuffle_pool = []
+        self._orbit_shuffle_queue = []
+        self._orbit_shuffle_index = -1
+        self._offline_shuffle = True
         self._startup_likes_pending = False
         self._likes_loading = False
         self._likes_started = False
@@ -9037,7 +9077,10 @@ class MainPage(QWidget):
             display_track = self._current
         preserve_local_orbit = self._local_orbit_in_use()
         self._orbit_shuffle_active = False
-        self._offline_shuffle = False
+        self._orbit_shuffle_pool = []
+        self._orbit_shuffle_queue = []
+        self._orbit_shuffle_index = -1
+        self._offline_shuffle = True
         self.settings.offline_mode = False
         if isinstance(profile, dict):
             self.service.cache_profile(profile)
@@ -10227,6 +10270,7 @@ class MainPage(QWidget):
             not self._wave_seed_id
             and self._wave_seed is None
             and not self._orbit_shuffle_active
+            and not getattr(self, "_orbit_shuffle_pool", None)
         ):
             return
         # Как обычное «Обновить орбиту»: останавливаем трек и стартуем заново.
@@ -10342,7 +10386,35 @@ class MainPage(QWidget):
                 rebuild = getattr(self, "_rebuild_offline_queue", None)
                 if callable(rebuild) and hasattr(self, "_offline_pool"):
                     rebuild()
-            elif mode != "shuffle":
+            elif mode == "shuffle":
+                pool = list(
+                    getattr(self, "_orbit_shuffle_pool", None) or []
+                )
+                if pool:
+                    current = (
+                        getattr(self, "_current", None)
+                        or getattr(self, "_audio_track", None)
+                        or getattr(self, "_wave_track", None)
+                    )
+                    rebuild_orbit = getattr(
+                        self, "_rebuild_orbit_shuffle_queue", None
+                    )
+                    if callable(rebuild_orbit):
+                        rebuild_orbit(pool, current)
+                    else:
+                        queue = list(pool)
+                        random.shuffle(queue)
+                        self._orbit_shuffle_queue = queue
+                        self._orbit_shuffle_index = 0
+                        self._orbit_shuffle_active = True
+                        self._wave_tracks = list(queue)
+                    settings = getattr(self, "settings", None)
+                    if settings is not None:
+                        try:
+                            settings.wave_mode = "shuffle"
+                        except Exception:  # noqa: BLE001
+                            pass
+            else:
                 active = bool(
                     getattr(self, "_orbit_shuffle_active", False)
                 )
@@ -10353,12 +10425,13 @@ class MainPage(QWidget):
                     )
                     if pool:
                         self._wave_tracks = list(pool)
-                        current = getattr(self, "_current", None) or getattr(
-                            self, "_audio_track", None
+                        current = (
+                            getattr(self, "_current", None)
+                            or getattr(self, "_audio_track", None)
+                            or getattr(self, "_wave_track", None)
                         )
                         if current is not None:
                             self._wave_track = current
-                    self._orbit_shuffle_pool = []
                     self._orbit_shuffle_queue = []
                     self._orbit_shuffle_index = -1
                     settings = getattr(self, "settings", None)
@@ -10948,6 +11021,9 @@ class MainPage(QWidget):
         self._local_shuffle_index = -1
         self._local_shuffle_signature = ()
         self._orbit_shuffle_active = False
+        self._orbit_shuffle_pool = []
+        self._orbit_shuffle_queue = []
+        self._orbit_shuffle_index = -1
         current = self._current
         resume = bool(
             not paused
@@ -11484,6 +11560,11 @@ class MainPage(QWidget):
         if not background:
             self.radio_page.set_speed_locked(False)
             self.radio_page.set_local_repeat_enabled(False)
+            set_shuffle_cycle = getattr(
+                self.radio_page, "set_orbit_shuffle_enabled", None
+            )
+            if callable(set_shuffle_cycle):
+                set_shuffle_cycle(self._orbit_shuffle_cycle_active())
             if target == "likes" and self._likes_shuffle:
                 repeat_mode = "shuffle"
             elif target == "wave":
