@@ -9014,7 +9014,15 @@ class MainPage(QWidget):
     # ------------------------------------------------------- repeat / timer
 
     def _repeat_mode_changed(self, mode: str) -> None:
-        if self.radio_page._local_repeat:
+        local_context = bool(
+            self.radio_page._local_repeat
+            or self._mode == "disk"
+            or (
+                self._mode == "wave"
+                and self._local_orbit_active
+            )
+        )
+        if local_context:
             self._disk_repeat_mode = (
                 mode
                 if mode in {"off", "track", "folder", "shuffle"}
