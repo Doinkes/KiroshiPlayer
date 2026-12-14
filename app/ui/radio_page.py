@@ -1176,6 +1176,13 @@ class RadioPage(QWidget):
         self._nav_hover_timer.setInterval(50)
         self._nav_hover_timer.timeout.connect(self._sync_nav_hover)
         self._nav_hover_timer.start()
+        self._pending_cursor_pill: NavPill | None = None
+        self._pending_cursor_geom = None
+        self._nav_cursor_timer = QTimer(self)
+        self._nav_cursor_timer.setInterval(16)
+        self._nav_cursor_timer.timeout.connect(
+            self._apply_pending_nav_cursor
+        )
         self.tab_orbit.closeClicked.connect(
             self._on_orbit_close_clicked
         )
@@ -4652,6 +4659,9 @@ class RadioPage(QWidget):
 
     def hideEvent(self, event) -> None:  # noqa: N802, ANN001
         self._nav_hover_timer.stop()
+        self._nav_cursor_timer.stop()
+        self._pending_cursor_pill = None
+        self._pending_cursor_geom = None
         self._reset_nav_hover()
         self._close_sound_popup()
         self.close_timer_panel()
@@ -4675,9 +4685,43 @@ class RadioPage(QWidget):
             "likes": self.tab_stars,
             "disk": self.tab_disk,
         }[mode]
-        QTimer.singleShot(
-            0, lambda target=pill: self._center_cursor_on(target)
+        self._schedule_cursor_after_tab_settle(pill)
+
+    def _nav_pills(self) -> tuple[NavPill, ...]:
+        return (
+            self.tab_search,
+            self.tab_orbit,
+            self.tab_stars,
+            self.tab_disk,
         )
+
+    def _schedule_cursor_after_tab_settle(self, pill: NavPill) -> None:
+        """Переносит курсор только после остановки кнопки на месте."""
+        self._pending_cursor_pill = pill
+        self._pending_cursor_geom = None
+        self._nav_cursor_timer.start()
+
+    def _apply_pending_nav_cursor(self) -> None:
+        pill = self._pending_cursor_pill
+        if pill is None:
+            self._nav_cursor_timer.stop()
+            return
+        if not self.isVisible() or not pill.isVisible():
+            self._pending_cursor_pill = None
+            self._pending_cursor_geom = None
+            self._nav_cursor_timer.stop()
+            return
+        if any(item.is_animating() for item in self._nav_pills()):
+            self._pending_cursor_geom = None
+            return
+        geometry = pill.geometry()
+        if geometry != self._pending_cursor_geom:
+            self._pending_cursor_geom = geometry
+            return
+        self._pending_cursor_pill = None
+        self._pending_cursor_geom = None
+        self._nav_cursor_timer.stop()
+        self._center_cursor_on(pill)
 
     @staticmethod
     def _center_cursor_on(pill: QWidget) -> None:

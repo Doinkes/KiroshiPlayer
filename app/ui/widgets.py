@@ -1332,6 +1332,9 @@ class NavPill(QWidget):
     def max_width(self) -> int:
         return self._expanded
 
+    def is_animating(self) -> bool:
+        return self._anim.state() == QAbstractAnimation.State.Running
+
     @property
     def _shown_text(self) -> str:
         if self._custom_text is not None:
