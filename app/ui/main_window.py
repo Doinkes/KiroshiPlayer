@@ -10713,8 +10713,26 @@ class MainPage(QWidget):
             self.player.toggle()
             return
         if self._mode == "disk":
-            if self._local_orbit_active and self.player.has_source:
+            if (
+                self._local_orbit_active
+                and self._play_context == "local"
+                and self._player_context == "local"
+                and self.player.has_source
+            ):
                 self.player.toggle()
+                return
+            if (
+                self._local_orbit_active
+                and self._play_context == "local"
+                and self._current is not None
+            ):
+                # В «Проводнике» показан трек орбиты, но звучит другой
+                # источник — запускаем именно орбитный трек.
+                self._play_local_orbit_track(
+                    self._current,
+                    start_at=self._local_position,
+                    force=True,
+                )
                 return
             if self._play_context == "disk" and self._current is not None:
                 if (
@@ -10964,7 +10982,17 @@ class MainPage(QWidget):
         if not self.service.is_ready and context not in {"local", "disk"}:
             return
         logger.info("Мультимедиа: play/pause")
-        if self.player.has_source:
+        mismatch = bool(
+            (
+                self._play_context == "local"
+                and self._player_context != "local"
+            )
+            or (
+                self._play_context == "disk"
+                and self._player_context == "local"
+            )
+        )
+        if self.player.has_source and not mismatch:
             self.player.toggle()
             return
         self._toggle_play()
