@@ -4925,15 +4925,6 @@ class MainPage(QWidget):
             self._park_local_orbit()
         self.radio_page.set_disk_mode(mode == "disk")
         previous = self._mode
-        if (
-            mode != previous
-            and self._local_orbit_active
-            and mode in {"wave", "disk"}
-        ):
-            # Локальная орбита и «Проводник» — разные контексты: при
-            # переходе между ними не продолжаем звук в фоне, а паркуем
-            # орбиту и показываем трек «Проводника» на паузе.
-            continuous = False
         self._mode = mode
         if mode != previous and not continuous:
             # Плеер каждой вкладки показываем только после выбора её трека,
@@ -5872,6 +5863,11 @@ class MainPage(QWidget):
         self._current = track
         self.radio_page.set_local_orbit(True)
         self.radio_page.set_local_repeat_enabled(True)
+        set_disk_active = getattr(
+            self.radio_page, "set_disk_track_active", None
+        )
+        if set_disk_active is not None:
+            set_disk_active(True)
         self.radio_page.set_repeat_mode(self._disk_repeat_mode)
         self.radio_page.set_track(
             track,

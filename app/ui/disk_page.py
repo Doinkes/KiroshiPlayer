@@ -2672,7 +2672,9 @@ class DiskPage(QWidget):
         self.content_stack.show()
         self.content_stack.setCurrentWidget(page)
         self.stack.setCurrentWidget(self.content_page)
-        self._notify_tracks_view(page is self.cover_page)
+        self._notify_tracks_view(
+            page is self.cover_page or page is self.group_tracks_page
+        )
         self.total_label.setText(total_text)
         self.view_button.show()
         self.back_button.setVisible(not root)

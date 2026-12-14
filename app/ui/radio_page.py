@@ -3702,8 +3702,8 @@ class RadioPage(QWidget):
         self._raise_download_indicator()
 
     def _disk_player_visible(self) -> bool:
-        """Плеер «Проводника»: выбранный трек или открытый список треков."""
-        return bool(self._disk_track_active or self._disk_tracks_visible)
+        """Плеер «Проводника» показывается только при выбранном треке."""
+        return bool(self._disk_track_active)
 
     def _surface_player_visible(self) -> bool | None:
         """Нужен ли плеер на поверхности, которая сейчас видна.
