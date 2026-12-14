@@ -5490,7 +5490,7 @@ class MainPage(QWidget):
             self._remember_disk_track_index(self._disk_track)
             if self._local_orbit_active and self._play_context == "local":
                 self.disk_page.reveal_track(
-                    int(self._disk_track.id), animated=None
+                    int(self._disk_track.id), animated=False
                 )
                 self._disk_focused_track_id = int(self._disk_track.id)
         else:
@@ -5905,9 +5905,9 @@ class MainPage(QWidget):
         self.disk_page.set_play_state(bool(playing))
         focus = getattr(self.disk_page, "focus_track", None)
         if focus is not None:
-            focus(track, animated=None)
+            focus(track, animated=False)
         else:
-            self.disk_page.reveal_track(int(track.id), animated=None)
+            self.disk_page.reveal_track(int(track.id), animated=False)
         self._disk_focused_track_id = int(track.id)
 
     def _show_local_orbit_on_disk(self) -> None:
@@ -5963,16 +5963,16 @@ class MainPage(QWidget):
         focus = getattr(self.disk_page, "focus_track", None)
         if playing and focus is not None:
             # Играет трек орбиты — открываем его папки и центрируем.
-            focus(track, animated=None)
+            focus(track, animated=False)
         elif not getattr(self, "_disk_user_track", False):
             # Ничего не играет — корень каталога с индикатором на
             # обложке, без ухода в папку прошлой навигации.
             show_root = getattr(self.disk_page, "show_root", None)
             if show_root is not None:
                 show_root()
-            self.disk_page.reveal_track(int(track.id), animated=None)
+            self.disk_page.reveal_track(int(track.id), animated=False)
         else:
-            self.disk_page.reveal_track(int(track.id), animated=None)
+            self.disk_page.reveal_track(int(track.id), animated=False)
         self._disk_focused_track_id = int(track.id)
         self._apply_position_ui(self._disk_duration, self._disk_position)
         self.radio_page.ensure_player_visible()
@@ -6015,7 +6015,7 @@ class MainPage(QWidget):
                 self._mark_visible_playing()
                 focus = getattr(self.disk_page, "focus_track", None)
                 if focus is not None:
-                    focus(track, animated=None)
+                    focus(track, animated=False)
                 return
             if (
                 self._local_orbit_active

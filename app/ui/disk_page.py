@@ -3654,8 +3654,19 @@ class DiskPage(QWidget):
         if current is not self.content_page:
             return False
         widget = self.content_stack.currentWidget()
+        if widget is self.list_widget:
+            if (
+                self.list_widget._scroll_anim.state()
+                == QAbstractAnimation.State.Running
+            ):
+                return False
         if isinstance(widget, DiskViewPage):
             if widget.grid._materialize_timer.isActive():
+                return False
+            if (
+                widget.grid._scroll_anim.state()
+                == QAbstractAnimation.State.Running
+            ):
                 return False
         if self._view_freeze.isVisible():
             return False
