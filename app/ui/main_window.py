@@ -5044,20 +5044,15 @@ class MainPage(QWidget):
                         and self.player.is_playing
                     )
                     self._park_local_orbit()
-                    if (
-                        self._disk_track is None
-                        and self._local_track is not None
-                    ):
-                        # Орбиту запускали без отдельного трека
-                        # в «Проводнике»: показываем в плеере трек,
-                        # с которого она началась.
+                    if self._local_track is not None:
+                        # Возвращаемся из орбиты: в «Проводнике» должен
+                        # быть выбран и сфокусирован именно её трек, а не
+                        # старый сохранённый трек каталога.
                         self._disk_track = self._local_track
                         self._disk_track_restored = not orbit_was_playing
                         self._disk_position = self._local_position
                         self._disk_duration = self._local_duration
-                    if self._disk_track is not None and (
-                        not self._disk_track_restored or orbit_was_playing
-                    ):
+                    if self._disk_track is not None:
                         self._restore_disk_ui()
                 elif (
                     previous != "disk"
@@ -5961,16 +5956,10 @@ class MainPage(QWidget):
         self.disk_page.set_current(int(track.id))
         self.disk_page.set_play_state(playing)
         focus = getattr(self.disk_page, "focus_track", None)
-        if playing and focus is not None:
-            # Играет трек орбиты — открываем его папки и центрируем.
+        if focus is not None:
+            # Активный трек орбиты всегда открываем и центрируем, даже
+            # если плеер ещё не успел сообщить is_playing после старта.
             focus(track, animated=False)
-        elif not getattr(self, "_disk_user_track", False):
-            # Ничего не играет — корень каталога с индикатором на
-            # обложке, без ухода в папку прошлой навигации.
-            show_root = getattr(self.disk_page, "show_root", None)
-            if show_root is not None:
-                show_root()
-            self.disk_page.reveal_track(int(track.id), animated=False)
         else:
             self.disk_page.reveal_track(int(track.id), animated=False)
         self._disk_focused_track_id = int(track.id)
