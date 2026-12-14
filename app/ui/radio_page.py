@@ -5113,7 +5113,10 @@ class RadioPage(QWidget):
                     if (self._local_repeat or self._active_tab == "disk")
                     else (
                         "Перемешать орбиту"
-                        if self._active_tab == "wave"
+                        if (
+                            self._active_tab == "wave"
+                            or self._orbit_shuffle_cycle
+                        )
                         else "Перемешать треки"
                     )
                 ),
