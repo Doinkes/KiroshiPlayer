@@ -1769,6 +1769,7 @@ class DiskPage(QWidget):
         self._pending_search_show: tuple[int, str] | None = None
         self._busy_pending: tuple[int, str] | None = None
         self._freeze_release_token = 0
+        self._focus_pending_until = 0.0
         self._busy_delay = QTimer(self)
         self._busy_delay.setSingleShot(True)
         self._busy_delay.setInterval(220)
@@ -2057,6 +2058,7 @@ class DiskPage(QWidget):
         if self._current_id is None:
             return
         track_id = int(self._current_id)
+        self._focus_pending_until = time.monotonic() + 0.12
         QTimer.singleShot(
             0,
             lambda: self.center_track(track_id, animated=animated),
@@ -2077,6 +2079,7 @@ class DiskPage(QWidget):
             return
         # Не переключаем вид: текущий трек должен подсвечиваться
         # и находиться в том режиме, который выбрал пользователь.
+        self._focus_pending_until = time.monotonic() + 0.12
         QTimer.singleShot(
             0,
             lambda value=track_id: self.center_track(
@@ -3656,6 +3659,8 @@ class DiskPage(QWidget):
                 return False
         if self._view_freeze.isVisible():
             return False
+        if time.monotonic() < self._focus_pending_until:
+            return False
         return True
 
     def _folder_cover_url(
@@ -4528,6 +4533,7 @@ class DiskPage(QWidget):
     def _reset_library_state(self) -> None:
         self._build_token += 1
         self._release_view_freeze()
+        self._focus_pending_until = 0.0
         self._nav_restored = False
         self.busy.stop()
         self._nav_stack.clear()

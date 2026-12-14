@@ -14001,6 +14001,16 @@ class MainWindow(QMainWindow):
     def _reveal_startup(self) -> None:
         if not self._deferred_show or self._startup_revealed:
             return
+        page = self.main_page
+        if page._mode == "disk":
+            pending = getattr(
+                page.disk_page, "_focus_pending_until", 0.0
+            )
+            if time.monotonic() < pending:
+                # Не показываем кадр, пока «Проводник» ещё
+                # доводит фокус на сохранённый трек.
+                QTimer.singleShot(50, self._reveal_startup)
+                return
         self._startup_revealed = True
         if self._start_minimized:
             return
