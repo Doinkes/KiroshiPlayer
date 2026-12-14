@@ -10052,6 +10052,12 @@ class MainPage(QWidget):
         self._local_shuffle_queue = []
         self._local_shuffle_index = -1
         self._local_shuffle_signature = ()
+        # «Перемешать в орбите» включает shuffle и для «Проводника».
+        # После открепления орбиты он не должен оставаться включённым.
+        self._disk_repeat_mode = "off"
+        self._disk_shuffle_queue = []
+        self._disk_shuffle_index = -1
+        self._disk_shuffle_signature = ()
         self._clear_saved_local_orbit()
         if self._play_context == "local":
             self._play_context = None
