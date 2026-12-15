@@ -4871,6 +4871,7 @@ class MainPage(QWidget):
         self._local_orbit_folder: Path | None = None
         self._local_orbit_recursive = False
         self._pending_local_orbit_restore = False
+        self._local_orbit_restore_parked = False
         self._broken_paths: set[str] = set()
         self._cue_segment_done = False
         self._likes_focused_track_id: int | None = None
@@ -5487,6 +5488,7 @@ class MainPage(QWidget):
         self._local_orbit_folder = None
         self._local_orbit_recursive = False
         self._pending_local_orbit_restore = False
+        self._local_orbit_restore_parked = False
         self._broken_paths = set()
         self._cue_segment_done = False
         self._likes_focused_track_id = None
@@ -5644,9 +5646,14 @@ class MainPage(QWidget):
             self._restore_likes_track_id = self.settings.likes_track_id
             self._restore_likes_position = self.settings.likes_position
         self._pending_local_orbit_restore = self._local_orbit_session_saved()
+        self._local_orbit_restore_parked = bool(
+            self._pending_local_orbit_restore
+            and self._disk_playback_latest_for_start()
+        )
         if self._pending_local_orbit_restore:
-            # Последним звучал локальный трек из «Орбиты - Проводник»:
-            # восстанавливаем его вместо онлайн-орбиты.
+            # Закреплённая «Орбита - Проводник» восстанавливается вместо
+            # онлайн-орбиты; если последним играл обычный трек «Проводника»,
+            # орбита останется запаркованной, а откроется этот трек.
             self._restore_track_id = 0
             self._restore_position = 0
             self._restore_stars_orbit = False
@@ -5695,10 +5702,32 @@ class MainPage(QWidget):
             return False
         if time.time() - saved_at > 24 * 3600:
             return False
+        wave_saved_at = float(getattr(settings, "wave_saved_at", 0.0) or 0.0)
+        if wave_saved_at > saved_at:
+            return False
         try:
             return Path(folder).is_dir()
         except (OSError, ValueError):
             return False
+
+    def _disk_playback_latest_for_start(self) -> bool:
+        """Последним в локальной части выбирали трек «Проводника», не орбиту."""
+        settings = self.settings
+        if not getattr(settings, "remember_position", False):
+            return False
+        if not getattr(settings, "disk_track_path", ""):
+            return False
+        saved_at = float(getattr(settings, "disk_saved_at", 0.0) or 0.0)
+        if saved_at <= 0:
+            return False
+        last = str(getattr(settings, "last_local_playback", "") or "")
+        if last == "disk":
+            return True
+        if last in {"local", "other"}:
+            return False
+        # Старые настройки без отметки последнего источника: если орбита
+        # не играла на момент сохранения, значит последним был «Проводник».
+        return not bool(getattr(settings, "local_orbit_playing", False))
 
     def _apply_start_mode(self) -> None:
         """Стартовый раздел: последняя орбита или «Проводник»."""
@@ -5740,6 +5769,7 @@ class MainPage(QWidget):
             QTimer.singleShot(15000, self._local_orbit_restore_timeout)
             return
         self._pending_local_orbit_restore = False
+        self._local_orbit_restore_parked = False
         self._clear_saved_local_orbit()
         self._load_wave(reset=True)
 
@@ -5748,6 +5778,8 @@ class MainPage(QWidget):
         if not self._pending_local_orbit_restore:
             return
         self._pending_local_orbit_restore = False
+        parked = bool(getattr(self, "_local_orbit_restore_parked", False))
+        self._local_orbit_restore_parked = False
         settings = self.settings
         try:
             folder = Path(settings.local_orbit_folder)
@@ -5810,6 +5842,22 @@ class MainPage(QWidget):
         play = bool(
             settings.autoplay_on_start and settings.local_orbit_playing
         )
+        if parked and getattr(self, "_disk_track", None) is not None:
+            # Закреплённая орбита остаётся доступной, но стартуем с
+            # последнего обычного трека «Проводника».
+            self._start_local_orbit(
+                tracks,
+                start_track=target,
+                paused=True,
+                start_at=position,
+            )
+            self._park_local_orbit()
+            self._local_orbit_active = False
+            if self._mode != "disk":
+                self.switch_mode("disk")
+            self._local_orbit_active = True
+            self._mark_startup_content_ready()
+            return
         self._start_local_orbit(
             tracks,
             start_track=target,
@@ -5819,6 +5867,7 @@ class MainPage(QWidget):
         self._mark_startup_content_ready()
 
     def _clear_saved_local_orbit(self) -> None:
+        self._local_orbit_restore_parked = False
         settings = self.settings
         settings.local_orbit_folder = ""
         settings.local_orbit_track_path = ""
@@ -15194,13 +15243,16 @@ class MainPage(QWidget):
             self.settings.disk_track_path = str(path)
             self.settings.disk_position = position
             self.settings.disk_saved_at = time.time()
+            self.settings.last_local_playback = "disk"
             # Закреплённая «Орбита - Проводник» сохраняется и тогда,
             # когда последним играл обычный трек «Проводника».
             self._save_local_orbit_session()
             return
         if context == "local":
+            self.settings.last_local_playback = "local"
             self._save_local_orbit_session(track)
             return
+        self.settings.last_local_playback = "other"
         if context == "likes":
             position = max(0, int(self._likes_position))
             if (

@@ -124,6 +124,7 @@ class Settings:
         "local_orbit_repeat": "off",
         "local_orbit_playing": False,
         "local_orbit_saved_at": 0,
+        "last_local_playback": "",
         "wave_seed_id": 0,
         "wave_seed_title": "",
         "wave_mode": "track",
@@ -552,6 +553,17 @@ class Settings:
         self.set("local_orbit_saved_at", max(0.0, float(value)))
 
     @property
+    def last_local_playback(self) -> str:
+        """Последний источник: «Проводник», локальная орбита или другое."""
+        value = self._data.get("last_local_playback")
+        return value if value in {"disk", "local", "other"} else ""
+
+    @last_local_playback.setter
+    def last_local_playback(self, value: str) -> None:
+        mode = value if value in {"disk", "local", "other"} else ""
+        self.set("last_local_playback", mode)
+
+    @property
     def wave_seed_id(self) -> int:
         try:
             return max(0, int(self._data.get("wave_seed_id") or 0))
@@ -843,6 +855,7 @@ class Settings:
         self._data["local_orbit_position"] = 0
         self._data["local_orbit_playing"] = False
         self._data["local_orbit_saved_at"] = 0
+        self._data["last_local_playback"] = ""
         self.save()
 
     @property
