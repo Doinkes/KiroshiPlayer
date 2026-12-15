@@ -11995,24 +11995,28 @@ class MainPage(QWidget):
         if track is None:
             return
         audio_track = getattr(self, "_audio_track", None)
+        queue = list(getattr(self, "_local_orbit_tracks", None) or ())
+        orbit_audio = next(
+            (
+                item
+                for item in queue
+                if audio_track is not None
+                and _same_local_track(item, audio_track)
+            ),
+            None,
+        )
         if (
             getattr(self, "_local_orbit_active", False)
             and self._player_context == "disk"
             and getattr(self.player, "has_source", False)
             and audio_track is not None
-            and (
-                _same_local_track(track, audio_track)
-                or _same_local_track(self._current, audio_track)
-            )
+            and orbit_audio is not None
         ):
-            # В «Проводнике» продолжили тот же локальный трек, который
-            # закреплён в орбите. Не показываем его на паузе и не запускаем
-            # заново — забираем уже звучащий источник в локальную орбиту.
-            queue = list(getattr(self, "_local_orbit_tracks", None) or ())
-            for item in queue:
-                if _same_local_track(item, audio_track):
-                    track = item
-                    break
+            # В «Проводнике» звучит именно трек из закреплённой орбиты:
+            # забираем уже играющий источник, не запуская его заново.
+            # Чужой трек «Проводника» сюда подставлять нельзя, иначе
+            # плеер орбиты начнёт управлять не тем файлом.
+            track = orbit_audio
             self._local_track = track
             self._audio_track = track
             self._audio_context = "local"

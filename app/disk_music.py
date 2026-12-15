@@ -37,10 +37,9 @@ PLAYLIST_SUFFIXES = {".m3u", ".m3u8"}
 CUE_SUFFIXES = {".cue"}
 COVER_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
 _FOLDER_COVER_CACHE: dict[tuple[Path, bool], Path | None] = {}
-_ANCESTOR_COVER_CACHE: dict[tuple[Path, Path], Path | None] = {}
 DISK_COVER_DIR = CACHE_DIR / "disk_covers"
 DISK_LIBRARY_CACHE = CACHE_DIR / "disk_library.json"
-DISK_LIBRARY_VERSION = 9
+DISK_LIBRARY_VERSION = 8
 _YEAR_PREFIX = re.compile(r"^\d{4}\s*-\s*")
 _TRACK_PREFIX = re.compile(r"^\s*\d{1,3}[.\s-]+")
 _ID_SUFFIX = re.compile(r"\s*\[[^\]]*\]\s*$")
@@ -182,64 +181,6 @@ _STANDARD_COVER_NAMES = {
     "front.jpg",
     "front.png",
 }
-_COVER_NAME_ORDER = (
-    "cover.jpg",
-    "cover.jpeg",
-    "cover.png",
-    "cover.webp",
-    "folder.jpg",
-    "folder.jpeg",
-    "folder.png",
-    "folder.webp",
-    "front.jpg",
-    "front.jpeg",
-    "front.png",
-    "front.webp",
-    "album.jpg",
-    "album.jpeg",
-    "album.png",
-    "album.webp",
-    "albumart.jpg",
-    "albumart.png",
-    "albumartlarge.jpg",
-    "albumartlarge.png",
-)
-
-
-def _named_cover(folder: Path) -> Path | None:
-    """Ищет обложку с одним из стандартных имён прямо в папке."""
-    for name in _COVER_NAME_ORDER:
-        candidate = folder / name
-        try:
-            if candidate.is_file():
-                return candidate
-        except OSError:
-            pass
-    return None
-
-
-def _ancestor_cover(folder: Path, root: Path) -> Path | None:
-    """Обложка из родительской папки вверх до корня библиотеки."""
-    folder = Path(folder)
-    root = Path(root)
-    key = (folder, root)
-    if key in _ANCESTOR_COVER_CACHE:
-        return _ANCESTOR_COVER_CACHE[key]
-    cover: Path | None = None
-    current = folder.parent
-    while True:
-        try:
-            current.relative_to(root)
-        except ValueError:
-            break
-        cover = _named_cover(current)
-        if cover is not None:
-            break
-        if current == root or current.parent == current:
-            break
-        current = current.parent
-    _ANCESTOR_COVER_CACHE[key] = cover
-    return cover
 
 
 def _cover_priority(path: Path, folder: Path) -> tuple[int, int, int, str]:
@@ -271,7 +212,16 @@ def _folder_cover(folder: Path, recursive: bool = True) -> Path | None:
     cache_key = (folder, bool(recursive))
     if cache_key in _FOLDER_COVER_CACHE:
         return _FOLDER_COVER_CACHE[cache_key]
-    cover: Path | None = _named_cover(folder)
+    cover: Path | None = None
+    for name in ("cover.jpg", "cover.png", "folder.jpg", "folder.png",
+                 "front.jpg", "front.png", "album.jpg"):
+        candidate = folder / name
+        try:
+            if candidate.is_file():
+                cover = candidate
+                break
+        except OSError:
+            pass
     if cover is None:
         candidates: list[Path] = []
         try:
@@ -407,8 +357,6 @@ def _read_track(path: Path, track_id: int, root: Path) -> DiskTrack:
     cover = _embedded_cover(path)
     if cover is None:
         cover = _folder_cover(path.parent)
-    if cover is None:
-        cover = _ancestor_cover(path.parent, root)
     if cover is None and path.parent != root:
         try:
             candidate = path.parent.parent / "artist.jpg"
@@ -714,8 +662,6 @@ def _read_cue(
             cover = file_meta.cover_path
         if cover is None:
             cover = _folder_cover(audio.parent)
-        if cover is None:
-            cover = _ancestor_cover(audio.parent, root)
         if cover is None and audio.parent != root:
             try:
                 candidate = audio.parent.parent / "artist.jpg"
@@ -794,7 +740,6 @@ def scan_music_folder(
     cancelled: Callable[[], bool] | None = None,
 ) -> list[DiskTrack]:
     _FOLDER_COVER_CACHE.clear()
-    _ANCESTOR_COVER_CACHE.clear()
     """Рекурсивно сканирует папку и возвращает локальные треки."""
     root = Path(root)
     files: list[Path] = []
