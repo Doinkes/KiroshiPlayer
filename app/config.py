@@ -34,6 +34,28 @@ DEVICE_NAME_LIMIT = 48
 
 logger = logging.getLogger("kiroshi.config")
 
+# Настройки вида и навигации. Если запущен второй экземпляр приложения,
+# его периодическое сохранение позиции не должно затирать свежий выбор
+# вида, сделанный в другом окне.
+VIEW_SETTING_KEYS = frozenset(
+    {
+        "likes_view",
+        "likes_bookmarks_only",
+        "likes_tiles_in_groups",
+        "likes_tile_size",
+        "search_tile_size",
+        "search_tiles_in_groups",
+        "albums_tile_size",
+        "disk_view",
+        "disk_tile_size",
+        "disk_nav",
+        "disk_tiles_in_groups",
+        "disk_bookmarks_only",
+        "disk_bookmark_sort",
+        "disk_music_dir",
+    }
+)
+
 
 def device_display_name() -> str:
     """Имя устройства для списка доверенных устройств Яндекс ID.
@@ -162,10 +184,12 @@ class Settings:
         self._data: dict[str, Any] = dict(self.DEFAULTS)
         self.last_save_error = ""
         self._token_persisted = True
+        self._touched_view_keys: set[str] = set()
         if not ephemeral:
             self.load()
 
     def load(self) -> None:
+        self._touched_view_keys.clear()
         try:
             if CONFIG_PATH.exists():
                 data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
@@ -209,13 +233,31 @@ class Settings:
                 exc,
             )
 
+    def _merge_untouched_view_settings(self) -> None:
+        if not CONFIG_PATH.exists():
+            return
+        try:
+            disk_data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+        except Exception:
+            return
+        if not isinstance(disk_data, dict):
+            return
+        for key in VIEW_SETTING_KEYS:
+            if key in self._touched_view_keys:
+                continue
+            if key in disk_data:
+                self._data[key] = disk_data[key]
+
     def save(self) -> bool:
         if self._ephemeral:
             self.last_save_error = ""
             return True
         try:
             CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-            tmp = CONFIG_PATH.with_suffix(".json.tmp")
+            self._merge_untouched_view_settings()
+            tmp = CONFIG_PATH.with_name(
+                f"{CONFIG_PATH.name}.{os.getpid()}.tmp"
+            )
             tmp.write_text(
                 json.dumps(self._data, ensure_ascii=False, indent=2),
                 encoding="utf-8",
@@ -250,6 +292,7 @@ class Settings:
             if key in self.RESET_KEEP:
                 continue
             self._data[key] = copy.deepcopy(value)
+        self._touched_view_keys.update(VIEW_SETTING_KEYS)
         self.save()
 
     def get(self, key: str, default: Any = None) -> Any:
@@ -259,6 +302,8 @@ class Settings:
         if self._data.get(key) == value:
             return True
         self._data[key] = value
+        if key in VIEW_SETTING_KEYS:
+            self._touched_view_keys.add(key)
         if save:
             return self.save()
         return True
