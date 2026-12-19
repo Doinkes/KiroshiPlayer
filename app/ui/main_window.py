@@ -7222,12 +7222,13 @@ class MainPage(QWidget):
                 # реально играющий трек, а не прошлый выбранный.
                 self._likes_track = self._audio_track
             elif (
-                self._audio_context not in (None, "likes")
+                self._audio_context not in (None, "likes", "disk")
+                and self._player_context not in (None, "disk")
                 and self._audio_track is not None
                 and self._current is not None
                 and int(self._current.id) == int(self._audio_track.id)
                 and (
-                    self._player_context not in (None, "likes")
+                    self._player_context != "likes"
                     and self.player.has_source
                     or self._loading_track_id is not None
                 )
