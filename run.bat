@@ -1,7 +1,7 @@
 @echo off
 cd /d "%~dp0"
 if exist ".venv\Scripts\pythonw.exe" (
-    start "" ".venv\Scripts\pythonw.exe" -m app
+    start "" ".venv\Scripts\pythonw.exe" -m app %*
     exit /b 0
 )
 
@@ -19,4 +19,4 @@ if errorlevel 1 (
     exit /b 1
 )
 
-start "" pythonw -m app
+start "" pythonw -m app %*

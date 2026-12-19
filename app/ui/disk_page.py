@@ -1956,7 +1956,6 @@ class DiskPage(QWidget):
             columns=2,
             show_actions=False,
             show_bookmark=True,
-            content_left=TILE_LEFT,
         )
         self.list_widget.playRequested.connect(self.playRequested.emit)
         self.list_widget.bookmarkRequested.connect(
