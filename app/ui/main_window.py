@@ -4536,6 +4536,30 @@ def _same_local_track(first, second) -> bool:  # noqa: ANN001
         return first is second
 
 
+def _push_local_shuffle_history(stack: list, track) -> None:  # noqa: ANN001
+    if track is None:
+        return
+    if stack and _same_local_track(stack[-1], track):
+        return
+    stack.append(track)
+    if len(stack) > 1000:
+        del stack[:-1000]
+
+
+def _resolve_local_shuffle_history(
+    pool: list, saved, extra=()  # noqa: ANN001
+):  # noqa: ANN001
+    if saved is None:
+        return None
+    for item in pool:
+        if _same_local_track(item, saved):
+            return item
+    for item in extra:
+        if _same_local_track(item, saved):
+            return item
+    return saved
+
+
 def _scanned_track_signature(track) -> tuple:  # noqa: ANN001
     artists = getattr(track, "artists", None) or []
     albums = getattr(track, "albums", None) or []
@@ -4886,6 +4910,8 @@ class MainPage(QWidget):
         self._local_shuffle_queue: list = []
         self._local_shuffle_index = -1
         self._local_shuffle_signature: tuple[str, ...] = ()
+        self._local_shuffle_history: list = []
+        self._local_shuffle_forward: list = []
         self._local_track = None
         self._local_position = 0
         self._local_duration = 0
@@ -5506,6 +5532,8 @@ class MainPage(QWidget):
         self._local_shuffle_queue = []
         self._local_shuffle_index = -1
         self._local_shuffle_signature = ()
+        self._local_shuffle_history = []
+        self._local_shuffle_forward = []
         self._local_track = None
         self._local_position = 0
         self._local_duration = 0
@@ -10879,6 +10907,8 @@ class MainPage(QWidget):
             self._local_shuffle_queue = []
             self._local_shuffle_index = -1
             self._local_shuffle_signature = ()
+            self._local_shuffle_history = []
+            self._local_shuffle_forward = []
             self._toast(
                 {
                     "off": "Повтор выключен",
@@ -11569,6 +11599,8 @@ class MainPage(QWidget):
         self._local_shuffle_queue = []
         self._local_shuffle_index = -1
         self._local_shuffle_signature = ()
+        self._local_shuffle_history = []
+        self._local_shuffle_forward = []
         self._clear_orbit_shuffle_session()
         current = self._current
         resume = bool(
@@ -11758,34 +11790,92 @@ class MainPage(QWidget):
             self._local_shuffle_queue = queue
             self._local_shuffle_signature = signature
             self._local_shuffle_index = -1
+            self._local_shuffle_history = []
+            self._local_shuffle_forward = []
         queue = self._local_shuffle_queue
+        history = getattr(self, "_local_shuffle_history", None)
+        if history is None:
+            history = []
+            self._local_shuffle_history = history
+        forward_stack = getattr(self, "_local_shuffle_forward", None)
+        if forward_stack is None:
+            forward_stack = []
+            self._local_shuffle_forward = forward_stack
         current = (
             self._audio_track
             if background
             else (self._current or self._local_track)
         )
-        index = self._find_index(queue, current) if current else -1
+        target = None
+        index = -1
+
+        def same_as_current(candidate) -> bool:  # noqa: ANN001
+            return bool(
+                current is not None
+                and candidate is not None
+                and _same_local_track(current, candidate)
+            )
+
+        orbit_tracks = getattr(self, "_local_orbit_tracks", None) or ()
         if forward:
-            index = index + 1 if index >= 0 else 0
-            if index >= len(queue):
-                queue = list(pool)
-                random.shuffle(queue)
-                self._local_shuffle_queue = queue
-                index = 0
-        else:
+            if forward_stack:
+                target = _resolve_local_shuffle_history(
+                    pool, forward_stack.pop(), orbit_tracks
+                )
+                if target is not None:
+                    index = self._find_index(queue, target)
+            if target is None:
+                index = (
+                    self._find_index(queue, current)
+                    if current is not None
+                    else -1
+                )
+                index = index + 1 if index >= 0 else 0
+                if index >= len(queue):
+                    queue = list(pool)
+                    random.shuffle(queue)
+                    self._local_shuffle_queue = queue
+                    index = 0
+                target = queue[index % len(queue)]
+                if (
+                    current is not None
+                    and len(queue) > 1
+                    and _same_local_track(target, current)
+                ):
+                    index = (index + 1) % len(queue)
+                    target = queue[index]
+            if target is not None and not same_as_current(target):
+                _push_local_shuffle_history(history, current)
+        elif history:
+            target = _resolve_local_shuffle_history(
+                pool, history.pop(), orbit_tracks
+            )
+            if target is not None:
+                if not same_as_current(target):
+                    _push_local_shuffle_history(
+                        forward_stack, current
+                    )
+                index = self._find_index(queue, target)
+        if target is None:
+            index = (
+                self._find_index(queue, current)
+                if current is not None
+                else -1
+            )
             index -= 1
             if index < 0:
                 self.player.seek(0)
                 return
-        target = queue[index % len(queue)]
-        if (
-            current is not None
-            and len(queue) > 1
-            and int(target.id) == int(current.id)
-        ):
-            step = 1 if forward else -1
-            index = (index + step) % len(queue)
-            target = queue[index]
+            target = queue[index % len(queue)]
+            if (
+                current is not None
+                and len(queue) > 1
+                and _same_local_track(target, current)
+            ):
+                index = (index - 1) % len(queue)
+                target = queue[index]
+            if not same_as_current(target):
+                _push_local_shuffle_history(forward_stack, current)
         self._local_shuffle_index = index
         self.player.stop()
         if background:
@@ -11947,6 +12037,8 @@ class MainPage(QWidget):
         self._local_shuffle_queue = []
         self._local_shuffle_index = -1
         self._local_shuffle_signature = ()
+        self._local_shuffle_history = []
+        self._local_shuffle_forward = []
         # «Перемешать в орбите» включает shuffle и для «Проводника».
         # После открепления орбиты он не должен оставаться включённым.
         self._disk_repeat_mode = "off"
