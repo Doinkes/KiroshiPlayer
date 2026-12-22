@@ -30,13 +30,13 @@ from PySide6.QtGui import (
 COVER_MODE_DISC = "disc"
 COVER_MODE_CASE = "case"
 SPIN_DEG_PER_SEC = 120.0
+SPIN_REFERENCE_DISC_SIZE = 56.0
 SPIN_BOOST_DURATION = 1.6
 SPIN_BOOST_ATTACK = 0.08
 SPIN_BOOST_DECAY_POWER = 3.0
 SPIN_BOOST_REVOLUTIONS = 2.5
 MOTION_BLUR_TRAIL_DEG = 34.0
 MOTION_BLUR_SAMPLES = 12
-MOTION_BLUR_BASE_STRENGTH = 0.2
 MOTION_BLUR_MIN_PLAYBACK_RATE = 1.1
 MOTION_BLUR_FULL_PLAYBACK_RATE = 2.0
 _SPIN_BOOST_CURVE_AREA = (
@@ -132,8 +132,24 @@ def spin_speed_deg_per_sec(now: float | None = None) -> float:
     return base
 
 
+def spin_size_speed_scale(disc_size: float) -> float:
+    """Замедление вращения для дисков крупнее строки списка треков.
+
+    За точку отсчёта взят крупный размер обложки в списке треков (56 px):
+    для него и меньших размеров скорость одинаковая, а чем крупнее диск,
+    тем он вращается медленнее, чтобы крупная картинка не мерцала.
+    """
+    try:
+        side = float(disc_size)
+    except (TypeError, ValueError):
+        return 1.0
+    if not math.isfinite(side) or side <= SPIN_REFERENCE_DISC_SIZE:
+        return 1.0
+    return SPIN_REFERENCE_DISC_SIZE / side
+
+
 def spin_motion_blur_strength(now: float | None = None) -> float:
-    """Смаз есть при любом вращении, растёт после 1.1x и максимален на 2x."""
+    """Смаз вращения: 0 до скорости 1.1x, 1 на 2x и выше (и на пике перемотки)."""
     current = time.perf_counter() if now is None else float(now)
     speed = spin_speed_deg_per_sec(current)
     if speed <= 0.0:
@@ -142,18 +158,15 @@ def spin_motion_blur_strength(now: float | None = None) -> float:
     # эквивалентную скорость воспроизведения с учётом раскрутки.
     equivalent_rate = math.sqrt(speed / SPIN_DEG_PER_SEC)
     if equivalent_rate <= MOTION_BLUR_MIN_PLAYBACK_RATE + 1e-4:
-        return MOTION_BLUR_BASE_STRENGTH
+        return 0.0
     span = max(
         MOTION_BLUR_FULL_PLAYBACK_RATE - MOTION_BLUR_MIN_PLAYBACK_RATE,
         1e-6,
     )
-    extra = min(
+    return min(
         1.0,
         (equivalent_rate - MOTION_BLUR_MIN_PLAYBACK_RATE) / span,
     )
-    return MOTION_BLUR_BASE_STRENGTH + (
-        1.0 - MOTION_BLUR_BASE_STRENGTH
-    ) * extra
 
 
 def spin_degrees_between(start: float, end: float) -> float:

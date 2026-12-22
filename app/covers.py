@@ -44,6 +44,7 @@ from app.animated_cover import (
     pattern_seed_for,
     spin_degrees_between,
     spin_motion_blur_strength,
+    spin_size_speed_scale,
 )
 from app.config import COVER_CACHE_DIR
 from app.workers import run_task
@@ -623,6 +624,10 @@ class CoverView(QWidget):
         elif self._spin_timer.isActive():
             self._spin_timer.stop()
 
+    def _spin_speed_scale(self) -> float:
+        side = min(self.width(), self.height())
+        return spin_size_speed_scale(side)
+
     def _advance_spin(self) -> None:
         now = time.perf_counter()
         started = self._last_spin_tick
@@ -632,8 +637,12 @@ class CoverView(QWidget):
             return
         end_time = now if raw_dt <= 0.1 else started + 0.1
         # Точный интеграл скорости: при перемотке диск резко ускоряется
-        # и плавно возвращается к скорости воспроизведения.
-        degrees = spin_degrees_between(started, end_time)
+        # и плавно возвращается к скорости воспроизведения. Крупные
+        # диски вращаются медленнее, чтобы обложка не мерцала.
+        degrees = (
+            spin_degrees_between(started, end_time)
+            * self._spin_speed_scale()
+        )
         self._spin_angle = (self._spin_angle + degrees) % 360.0
         self.update()
 
