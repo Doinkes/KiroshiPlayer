@@ -4546,8 +4546,6 @@ class AlbumsPage(QWidget):
 
 def _continuous_playback_for(page: QWidget) -> bool:
     """Играет ли трек, который не должен сбрасываться при смене вкладки."""
-    settings = getattr(page, "settings", None)
-    individual = bool(getattr(settings, "per_tab_playback", False))
     player = getattr(page, "player", None)
     current = getattr(page, "_current", None) or getattr(
         page, "_audio_track", None
@@ -4557,8 +4555,7 @@ def _continuous_playback_for(page: QWidget) -> bool:
         and getattr(page, "_play_context", None) == "local"
     )
     return bool(
-        not individual
-        and current is not None
+        current is not None
         and (
             (
                 getattr(page, "_player_context", None) is not None
@@ -12929,11 +12926,7 @@ class MainPage(QWidget):
             self._toast("Не удалось открыть скачанный трек")
 
     def _toggle_play(self) -> None:
-        settings = getattr(self, "settings", None)
-        individual = bool(
-            getattr(settings, "per_tab_playback", False)
-        )
-        if not individual and _visible_owns_audio_for(self):
+        if _visible_owns_audio_for(self):
             self.player.toggle()
             return
         if self._mode == "disk":

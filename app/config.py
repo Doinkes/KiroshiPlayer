@@ -60,6 +60,9 @@ VIEW_SETTING_KEYS = frozenset(
 )
 
 
+REMOVED_SETTING_KEYS = frozenset({"per_tab_playback"})
+
+
 def device_display_name() -> str:
     """Имя устройства для списка доверенных устройств Яндекс ID.
 
@@ -161,7 +164,6 @@ class Settings:
         "autostart": False,
         "autoplay_on_start": False,
         "remember_position": True,
-        "per_tab_playback": False,
         "download_likes_on_start": False,
         "offline_mode": False,
         "download_layout": "album",
@@ -196,6 +198,7 @@ class Settings:
 
     def load(self) -> None:
         self._touched_view_keys.clear()
+        removed = False
         try:
             if CONFIG_PATH.exists():
                 data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
@@ -203,7 +206,12 @@ class Settings:
                     self._data.update(data)
         except Exception:
             pass
+        for key in REMOVED_SETTING_KEYS:
+            if self._data.pop(key, None) is not None:
+                removed = True
         self._seal_token()
+        if removed:
+            self.save()
 
     def _seal_token(self) -> None:
         """Шифрует токен, сохранённый старыми версиями открытым текстом."""
@@ -722,14 +730,6 @@ class Settings:
         self.set("remember_position", bool(value))
         if not value:
             self.clear_saved_track()
-
-    @property
-    def per_tab_playback(self) -> bool:
-        return bool(self._data.get("per_tab_playback", False))
-
-    @per_tab_playback.setter
-    def per_tab_playback(self, value: bool) -> None:
-        self.set("per_tab_playback", bool(value))
 
     @property
     def download_likes_on_start(self) -> bool:

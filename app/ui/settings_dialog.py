@@ -526,19 +526,6 @@ class SettingsDialog(QDialog):
             )
         )
 
-        self.per_tab_playback_check = self._check(
-            "Индивидуальное воспроизведение на каждой вкладке", content
-        )
-        play_layout.addWidget(self.per_tab_playback_check)
-        play_layout.addWidget(
-            self._hint(
-                "При переключении вкладок плеер переключается на трек этой "
-                "вкладки. Если выключено, музыка продолжает играть, а трек "
-                "на другой вкладке запускается кликом по нему.",
-                content,
-                indent=26,
-            )
-        )
         layout.addWidget(play_group)
 
         theme_group, theme_layout = self._group(
@@ -1352,9 +1339,6 @@ class SettingsDialog(QDialog):
         self._update_pins_label()
         self.autoplay_check.setChecked(self.settings.autoplay_on_start)
         self.remember_check.setChecked(self.settings.remember_position)
-        self.per_tab_playback_check.setChecked(
-            self.settings.per_tab_playback
-        )
         if hasattr(self, "download_likes_on_start_check"):
             self.download_likes_on_start_check.setChecked(
                 self.settings.download_likes_on_start
@@ -1632,9 +1616,6 @@ class SettingsDialog(QDialog):
         settings = self.settings
         settings.autoplay_on_start = self.autoplay_check.isChecked()
         settings.remember_position = self.remember_check.isChecked()
-        settings.per_tab_playback = (
-            self.per_tab_playback_check.isChecked()
-        )
         if hasattr(self, "download_likes_on_start_check"):
             settings.download_likes_on_start = (
                 self.download_likes_on_start_check.isChecked()
