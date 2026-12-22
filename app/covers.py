@@ -607,6 +607,13 @@ class CoverView(QWidget):
         self._spin_timer.stop()
         super().hideEvent(event)
 
+    def _motion_blur_strength(self) -> float:
+        # Смаз относится только к реально вращающемуся диску: наведение
+        # на соседние неподвижные обложки не должно его включать.
+        if not self._spin_timer.isActive():
+            return 0.0
+        return spin_motion_blur_strength()
+
     def _paint_animated(self) -> None:
         mode = self._animated_mode
         if mode is None:
@@ -648,7 +655,7 @@ class CoverView(QWidget):
             source,
             overlay,
             pattern_seed,
-            spin_motion_blur_strength(),
+            self._motion_blur_strength(),
         )
         painter.end()
 
