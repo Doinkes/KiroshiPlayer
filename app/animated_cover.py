@@ -36,6 +36,8 @@ SPIN_BOOST_DECAY_POWER = 3.0
 SPIN_BOOST_REVOLUTIONS = 2.5
 MOTION_BLUR_TRAIL_DEG = 34.0
 MOTION_BLUR_SAMPLES = 12
+MOTION_BLUR_MIN_PLAYBACK_RATE = 1.1
+MOTION_BLUR_FULL_PLAYBACK_RATE = 2.0
 _SPIN_BOOST_CURVE_AREA = (
     2.0 * SPIN_BOOST_ATTACK / 3.0
     + (SPIN_BOOST_DURATION - SPIN_BOOST_ATTACK)
@@ -130,12 +132,24 @@ def spin_speed_deg_per_sec(now: float | None = None) -> float:
 
 
 def spin_motion_blur_strength(now: float | None = None) -> float:
-    """Сила смаза вращения: 0 на обычной скорости, 1 на пике перемотки."""
+    """Смаз вращения: 0 до скорости 1.1x, 1 на 2x и выше (и на пике перемотки)."""
     current = time.perf_counter() if now is None else float(now)
-    revolutions_per_sec = spin_speed_deg_per_sec(current) / 360.0
-    if revolutions_per_sec <= 0.9:
+    speed = spin_speed_deg_per_sec(current)
+    if speed <= 0.0:
         return 0.0
-    return min(1.0, (revolutions_per_sec - 0.9) / 3.0)
+    # Скорость вращения = 120 * rate², поэтому обратно получаем
+    # эквивалентную скорость воспроизведения с учётом раскрутки.
+    equivalent_rate = math.sqrt(speed / SPIN_DEG_PER_SEC)
+    if equivalent_rate <= MOTION_BLUR_MIN_PLAYBACK_RATE + 1e-4:
+        return 0.0
+    span = max(
+        MOTION_BLUR_FULL_PLAYBACK_RATE - MOTION_BLUR_MIN_PLAYBACK_RATE,
+        1e-6,
+    )
+    return min(
+        1.0,
+        (equivalent_rate - MOTION_BLUR_MIN_PLAYBACK_RATE) / span,
+    )
 
 
 def spin_degrees_between(start: float, end: float) -> float:
