@@ -31,7 +31,7 @@ COVER_MODE_DISC = "disc"
 COVER_MODE_CASE = "case"
 SPIN_DEG_PER_SEC = 120.0
 SPIN_BOOST_MAIN_DURATION = 0.2
-SPIN_BOOST_TAIL_DURATION = 0.4
+SPIN_BOOST_TAIL_DURATION = 2.0
 SPIN_BOOST_DURATION = SPIN_BOOST_MAIN_DURATION + SPIN_BOOST_TAIL_DURATION
 SPIN_BOOST_ATTACK = 0.02
 SPIN_BOOST_HOLD_END = SPIN_BOOST_MAIN_DURATION
@@ -73,7 +73,7 @@ def _base_spin_speed(rate: float | None = None) -> float:
 
 
 def trigger_spin_boost(now: float | None = None) -> None:
-    """Резкое ускорение при перемотке: 0.8 оборота за 200 мс + спад 400 мс."""
+    """Резкое ускорение при перемотке: 0.8 оборота за 200 мс + спад 2 с."""
     global _spin_boost_started_at, _spin_boost_peak_extra
     start = time.perf_counter() if now is None else float(now)
     target_degrees = SPIN_BOOST_REVOLUTIONS * 360.0
