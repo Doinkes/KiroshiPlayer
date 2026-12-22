@@ -33,7 +33,7 @@ SPIN_DEG_PER_SEC = 120.0
 SPIN_BOOST_DURATION = 0.4
 SPIN_BOOST_ATTACK = 0.025
 SPIN_BOOST_HOLD_END = 0.14
-SPIN_BOOST_REVOLUTIONS = 3.0
+SPIN_BOOST_REVOLUTIONS = 1.0
 MOTION_BLUR_TRAIL_DEG = 34.0
 MOTION_BLUR_SAMPLES = 12
 _SPIN_BOOST_CURVE_AREA = (
@@ -141,9 +141,9 @@ def spin_motion_blur_strength(now: float | None = None) -> float:
     """Сила смаза вращения: 0 на обычной скорости, 1 на пике перемотки."""
     current = time.perf_counter() if now is None else float(now)
     revolutions_per_sec = spin_speed_deg_per_sec(current) / 360.0
-    if revolutions_per_sec <= 1.2:
+    if revolutions_per_sec <= 0.9:
         return 0.0
-    return min(1.0, (revolutions_per_sec - 1.2) / 6.0)
+    return min(1.0, (revolutions_per_sec - 0.9) / 3.0)
 
 
 def spin_degrees_between(start: float, end: float) -> float:
