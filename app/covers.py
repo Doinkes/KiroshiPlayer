@@ -575,6 +575,12 @@ class CoverView(QWidget):
     def spin_angle(self) -> float:
         return self._spin_angle
 
+    def reset_spin_angle(self) -> None:
+        """Сбрасывает угол диска (например, при смене трека в «Орбите»)."""
+        if self._spin_angle != 0.0:
+            self._spin_angle = 0.0
+            self.update()
+
     @property
     def is_spinning(self) -> bool:
         return self._spin_timer.isActive()

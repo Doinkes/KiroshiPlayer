@@ -2787,6 +2787,7 @@ class RadioPage(QWidget):
         self._track = track
         self._track_id = track_id
         self._loading = False
+        self.cover.reset_spin_angle()
         self._title_text = track_title(track)
         self._artist_text = track_artists(track)
         album = track_album(track)
