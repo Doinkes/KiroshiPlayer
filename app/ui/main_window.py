@@ -5985,9 +5985,7 @@ class MainPage(QWidget):
         self._local_orbit_folder = folder
         self._local_orbit_recursive = settings.local_orbit_recursive
         self._disk_repeat_mode = settings.local_orbit_repeat
-        play = bool(
-            settings.autoplay_on_start and settings.local_orbit_playing
-        )
+        play = bool(settings.autoplay_on_start)
         if parked and getattr(self, "_disk_track", None) is not None:
             # Закреплённая орбита остаётся доступной, но стартуем с
             # последнего обычного трека «Проводника».
@@ -6002,6 +6000,9 @@ class MainPage(QWidget):
             if self._mode != "disk":
                 self.switch_mode("disk")
             self._local_orbit_active = True
+            self._schedule_restored_disk_autoplay(
+                self._disk_track, self._disk_position
+            )
             self._mark_startup_content_ready()
             return
         self._start_local_orbit(
@@ -6445,6 +6446,7 @@ class MainPage(QWidget):
             self._restore_tab_ui_paused("wave")
         if mode == "wave" and self._local_orbit_active and not continuous:
             self._restore_local_orbit_ui()
+            self.radio_page.ensure_player_visible()
         if (
             mode == "wave"
             and self.radio_page._guest_mode
@@ -6723,6 +6725,24 @@ class MainPage(QWidget):
             # Библиотека дочиталась уже в «Проводнике»: сразу
             # показываем сохранённый трек и его место в списке.
             self._restore_disk_ui()
+            if not self._pending_local_orbit_restore:
+                self._schedule_restored_disk_autoplay(track, position)
+
+    def _schedule_restored_disk_autoplay(
+        self, track, position: int  # noqa: ANN001
+    ) -> None:
+        """Запускает восстановленный трек «Проводника» при старте."""
+        if not self.settings.autoplay_on_start or track is None:
+            return
+        if self._player_context == "disk" and self.player.has_source:
+            return
+        start_at = max(0, int(position))
+        QTimer.singleShot(
+            0,
+            lambda: self._play_disk_track(
+                track, start_at=start_at, force=True
+            ),
+        )
 
     def _on_disk_scan_started(self) -> None:
         self.radio_page.set_disk_ready(False)
