@@ -30,10 +30,12 @@ from PySide6.QtGui import (
 COVER_MODE_DISC = "disc"
 COVER_MODE_CASE = "case"
 SPIN_DEG_PER_SEC = 120.0
-SPIN_BOOST_DURATION = 0.4
+SPIN_BOOST_MAIN_DURATION = 0.4
+SPIN_BOOST_TAIL_DURATION = 0.2
+SPIN_BOOST_DURATION = SPIN_BOOST_MAIN_DURATION + SPIN_BOOST_TAIL_DURATION
 SPIN_BOOST_ATTACK = 0.025
-SPIN_BOOST_HOLD_END = 0.14
-SPIN_BOOST_REVOLUTIONS = 1.5
+SPIN_BOOST_HOLD_END = 0.12
+SPIN_BOOST_REVOLUTIONS = 1.3
 MOTION_BLUR_TRAIL_DEG = 34.0
 MOTION_BLUR_SAMPLES = 12
 _SPIN_BOOST_CURVE_AREA = (
@@ -71,14 +73,15 @@ def _base_spin_speed(rate: float | None = None) -> float:
 
 
 def trigger_spin_boost(now: float | None = None) -> None:
-    """Резкое ускорение диска при перемотке: ~8 оборотов за 800 мс."""
+    """Резкое ускорение при перемотке: 1.3 оборота за 400 мс + 200 мс спада."""
     global _spin_boost_started_at, _spin_boost_peak_extra
     start = time.perf_counter() if now is None else float(now)
     target_degrees = SPIN_BOOST_REVOLUTIONS * 360.0
-    base_degrees = _base_spin_speed() * SPIN_BOOST_DURATION
+    base_degrees = _base_spin_speed() * SPIN_BOOST_MAIN_DURATION
     extra_degrees = max(0.0, target_degrees - base_degrees)
+    main_area = _spin_boost_cumulative(SPIN_BOOST_MAIN_DURATION)
     _spin_boost_started_at = start
-    _spin_boost_peak_extra = extra_degrees / _SPIN_BOOST_CURVE_AREA
+    _spin_boost_peak_extra = extra_degrees / max(main_area, 1e-6)
 
 
 def _spin_boost_shape(elapsed: float) -> float:
