@@ -30,7 +30,7 @@ from PySide6.QtGui import (
 COVER_MODE_DISC = "disc"
 COVER_MODE_CASE = "case"
 SPIN_DEG_PER_SEC = 120.0
-SPIN_REFERENCE_DISC_SIZE = 56.0
+SPIN_REFERENCE_DISC_SIZE = 193.0
 SPIN_BOOST_DURATION = 1.6
 SPIN_BOOST_ATTACK = 0.08
 SPIN_BOOST_DECAY_POWER = 3.0
@@ -133,11 +133,11 @@ def spin_speed_deg_per_sec(now: float | None = None) -> float:
 
 
 def spin_size_speed_scale(disc_size: float) -> float:
-    """Замедление вращения для дисков крупнее строки списка треков.
+    """Замедление вращения для дисков крупнее эталонного размера.
 
-    За точку отсчёта взят крупный размер обложки в списке треков (56 px):
-    для него и меньших размеров скорость одинаковая, а чем крупнее диск,
-    тем он вращается медленнее, чтобы крупная картинка не мерцала.
+    За точку отсчёта взят крупный размер обложки (193 px): для него и
+    меньших размеров скорость одинаковая, а чем крупнее диск, тем он
+    вращается медленнее, чтобы крупная картинка не мерцала.
     """
     try:
         side = float(disc_size)
