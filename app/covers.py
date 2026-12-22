@@ -41,6 +41,7 @@ from app.animated_cover import (
     paint_animated_cover,
     pattern_seed_for,
     spin_degrees_between,
+    spin_motion_blur_strength,
 )
 from app.config import COVER_CACHE_DIR
 from app.workers import run_task
@@ -647,6 +648,7 @@ class CoverView(QWidget):
             source,
             overlay,
             pattern_seed,
+            spin_motion_blur_strength(),
         )
         painter.end()
 

@@ -30,10 +30,12 @@ from PySide6.QtGui import (
 COVER_MODE_DISC = "disc"
 COVER_MODE_CASE = "case"
 SPIN_DEG_PER_SEC = 120.0
-SPIN_BOOST_DURATION = 0.8
+SPIN_BOOST_DURATION = 0.5
 SPIN_BOOST_ATTACK = 0.025
-SPIN_BOOST_HOLD_END = 0.3
-SPIN_BOOST_REVOLUTIONS = 8.0
+SPIN_BOOST_HOLD_END = 0.18
+SPIN_BOOST_REVOLUTIONS = 4.0
+MOTION_BLUR_TRAIL_DEG = 34.0
+MOTION_BLUR_SAMPLES = 12
 _SPIN_BOOST_CURVE_AREA = (
     SPIN_BOOST_ATTACK / 2.0
     + (SPIN_BOOST_HOLD_END - SPIN_BOOST_ATTACK)
@@ -133,6 +135,15 @@ def spin_speed_deg_per_sec(now: float | None = None) -> float:
                 elapsed
             )
     return base
+
+
+def spin_motion_blur_strength(now: float | None = None) -> float:
+    """Сила смаза вращения: 0 на обычной скорости, 1 на пике перемотки."""
+    current = time.perf_counter() if now is None else float(now)
+    revolutions_per_sec = spin_speed_deg_per_sec(current) / 360.0
+    if revolutions_per_sec <= 1.2:
+        return 0.0
+    return min(1.0, (revolutions_per_sec - 1.2) / 6.0)
 
 
 def spin_degrees_between(start: float, end: float) -> float:
@@ -1034,6 +1045,7 @@ def paint_animated_cover(
     source: QPixmap | None,
     overlay: QPixmap,
     pattern_seed: int | None = None,
+    motion_blur: float = 0.0,
 ) -> None:
     """Рисует диск (с печатью, узором или пустой) и накладывает
     статичный слой."""
@@ -1050,13 +1062,13 @@ def paint_animated_cover(
     painter.scale(scale, scale)
 
     art_ring = _ring_path(cx, cy, radius * R_ART_OUT, radius * R_ART_IN)
-    if source is not None and not source.isNull():
-        painter.save()
-        painter.setClipPath(art_ring, Qt.ClipOperation.IntersectClip)
-        painter.translate(cx, cy)
-        painter.rotate(angle)
-        sw = float(source.width())
-        sh = float(source.height())
+    has_art = (
+        (source is not None and not source.isNull())
+        or pattern_seed is not None
+    )
+    if has_art:
+        sw = float(source.width()) if source is not None else 0.0
+        sh = float(source.height()) if source is not None else 0.0
         side_src = min(sw, sh)
         src = QRectF(
             (sw - side_src) / 2.0,
@@ -1064,20 +1076,46 @@ def paint_animated_cover(
             side_src,
             side_src,
         )
-        painter.drawPixmap(
-            QRectF(-radius, -radius, radius * 2.0, radius * 2.0),
-            source,
-            src,
+        blur = max(0.0, min(1.0, float(motion_blur)))
+        trail = MOTION_BLUR_TRAIL_DEG * blur
+        samples = (
+            MOTION_BLUR_SAMPLES if blur > 0.02 and trail > 0.5 else 1
         )
-        painter.restore()
-    elif pattern_seed is not None:
-        # Трек без обложки: вместо текстовой заглушки — узор,
-        # который вращается вместе с диском.
+
+        def paint_art(rotation: float) -> None:
+            if source is not None and not source.isNull():
+                painter.drawPixmap(
+                    QRectF(-radius, -radius, radius * 2.0, radius * 2.0),
+                    source,
+                    src,
+                )
+            else:
+                _paint_disc_pattern(
+                    painter, radius, int(pattern_seed or 0)
+                )
+
         painter.save()
         painter.setClipPath(art_ring, Qt.ClipOperation.IntersectClip)
-        painter.translate(cx, cy)
-        painter.rotate(angle)
-        _paint_disc_pattern(painter, radius, int(pattern_seed))
+        if samples <= 1:
+            painter.translate(cx, cy)
+            painter.rotate(angle)
+            paint_art(angle)
+        else:
+            # Смаз движения: усредняем несколько положений печати вдоль
+            # дуги следа. Каждый следующий слой рисуется с весом w_i,
+            # чтобы итог оставался непрозрачным и гладким.
+            cumulative = 0.0
+            for index in range(samples):
+                x = index / (samples - 1)
+                weight = 0.18 + 0.82 * (x ** 1.4)
+                cumulative += weight
+                sample_angle = angle - trail * (1.0 - x)
+                painter.save()
+                painter.setOpacity(weight / cumulative)
+                painter.translate(cx, cy)
+                painter.rotate(sample_angle)
+                paint_art(sample_angle)
+                painter.restore()
         painter.restore()
     else:
         _paint_blank_disc_art(painter, cx, cy, radius)
