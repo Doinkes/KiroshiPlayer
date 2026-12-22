@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import threading
 import time
 from dataclasses import dataclass
@@ -109,6 +110,14 @@ def _configure_opaque_scroll(
 
 def _track_key(track: DiskTrack) -> str:
     return track.bookmark_key
+
+
+def _variant_path_key(path) -> str:  # noqa: ANN001
+    """Быстрый ключ пути без обращения к файловой системе."""
+    try:
+        return os.path.normcase(os.path.abspath(os.fspath(path)))
+    except (TypeError, ValueError, OSError):
+        return os.path.normcase(str(path))
 
 
 def _album_key(track: DiskTrack) -> str:
@@ -1893,6 +1902,8 @@ class DiskPage(QWidget):
         self._track_key_by_id: dict[int, str] = {}
         self._album_key_by_id: dict[int, str] = {}
         self._track_ids_by_key: dict[str, list[int]] = {}
+        self._track_path_variants: dict[str, Path] = {}
+        self._folder_path_variants: dict[str, Path] = {}
         self._folder_cover_urls: dict[
             tuple[Path, tuple[str, ...]], str
         ] = {}
@@ -2101,6 +2112,17 @@ class DiskPage(QWidget):
     @property
     def animated_covers(self) -> bool:
         return self._animated_covers
+
+    def find_track_path_variant(self, path) -> Path | None:  # noqa: ANN001
+        """Канонический путь трека из библиотеки без перебора тысяч путей."""
+        if not self._track_path_variants:
+            return None
+        return self._track_path_variants.get(_variant_path_key(path))
+
+    def find_folder_path_variant(self, folder) -> Path | None:  # noqa: ANN001
+        if not self._folder_path_variants:
+            return None
+        return self._folder_path_variants.get(_variant_path_key(folder))
 
     def set_animated_covers(self, active: bool) -> None:
         active = bool(active)
@@ -3736,12 +3758,20 @@ class DiskPage(QWidget):
         self._track_key_by_id = {}
         self._album_key_by_id = {}
         self._track_ids_by_key = {}
+        self._track_path_variants = {}
+        self._folder_path_variants = {}
         for track in self._tracks:
             track_id = int(track.id)
             key = _track_key(track)
             self._track_key_by_id[track_id] = key
             self._album_key_by_id[track_id] = _album_key(track)
             self._track_ids_by_key.setdefault(key, []).append(track_id)
+            self._track_path_variants.setdefault(
+                _variant_path_key(track.path), track.path
+            )
+            self._folder_path_variants.setdefault(
+                _variant_path_key(track.folder), track.folder
+            )
         root = self._settings.disk_music_dir
         for track in self._tracks:
             folder = track.folder
@@ -4834,6 +4864,8 @@ class DiskPage(QWidget):
         self._track_key_by_id.clear()
         self._album_key_by_id.clear()
         self._track_ids_by_key.clear()
+        self._track_path_variants.clear()
+        self._folder_path_variants.clear()
         self._dirty_bookmark_pages.clear()
         self._bookmark_ui_signature = None
         self._folder_cover_urls.clear()

@@ -13,6 +13,7 @@ import sys
 import threading
 import time
 from ctypes import wintypes
+from functools import lru_cache
 from pathlib import Path
 
 from PySide6.QtCore import (
@@ -157,6 +158,14 @@ MEDIA_HOTKEYS = {
     0x9013: (VK_MEDIA_PREV_TRACK, "previous"),
     0x9014: (VK_MEDIA_STOP, "stop"),
 }
+
+
+@lru_cache(maxsize=16384)
+def _normalized_local_path_cached(value: str) -> str:
+    try:
+        return os.path.normcase(str(Path(value).resolve()))
+    except OSError:
+        return os.path.normcase(value)
 
 
 def _plural(count: int, one: str, few: str, many: str) -> str:
@@ -7773,10 +7782,7 @@ class MainPage(QWidget):
 
     @staticmethod
     def _normalized_local_path(path) -> str:  # noqa: ANN001
-        try:
-            return os.path.normcase(str(Path(path).resolve()))
-        except OSError:
-            return os.path.normcase(str(path))
+        return _normalized_local_path_cached(str(path))
 
     def _album_download_records(self) -> dict[int, dict]:
         try:
@@ -7830,8 +7836,12 @@ class MainPage(QWidget):
     def _disk_path_variant(self, path) -> Path:  # noqa: ANN001
         disk_page = getattr(self, "disk_page", None)
         if disk_page is not None:
+            finder = getattr(disk_page, "find_track_path_variant", None)
+            if callable(finder):
+                found = finder(path)
+                return found if found is not None else Path(path)
             target = self._normalized_local_path(path)
-            for track in disk_page.tracks:
+            for track in getattr(disk_page, "tracks", ()):
                 if self._normalized_local_path(track.path) == target:
                     return track.path
         return Path(path)
@@ -7839,8 +7849,12 @@ class MainPage(QWidget):
     def _disk_folder_variant(self, folder) -> Path:  # noqa: ANN001
         disk_page = getattr(self, "disk_page", None)
         if disk_page is not None:
+            finder = getattr(disk_page, "find_folder_path_variant", None)
+            if callable(finder):
+                found = finder(folder)
+                return found if found is not None else Path(folder)
             target = self._normalized_local_path(folder)
-            for track in disk_page.tracks:
+            for track in getattr(disk_page, "tracks", ()):
                 if self._normalized_local_path(track.folder) == target:
                     return track.folder
         return Path(folder)
@@ -8026,25 +8040,22 @@ class MainPage(QWidget):
         albums = set(data["albums"])
         artists = set(data["artists"])
         changed = False
-        paths = []
-        if entry.kind == "track" and entry.track is not None:
-            paths = [entry.track.path]
-        elif entry.kind in {"folder", "folder_tracks"}:
-            # Закладка папки остаётся закладкой только папки:
-            # треки внутри неё в «Звёзды» не добавляются.
-            album_id = self._album_id_for_folder(entry.path)
-            if album_id > 0:
-                key = f"album:{album_id}"
-                if key not in albums:
-                    albums.add(key)
+        for kind, value in star_keys:
+            if kind == "tracks":
+                track_id = int(value)
+                if track_id > 0 and track_id not in tracks:
+                    tracks.add(track_id)
                     changed = True
-        for path in paths:
-            track_id = self.service.track_id_for_path(path)
-            if track_id <= 0:
-                continue
-            if track_id not in tracks:
-                tracks.add(track_id)
-                changed = True
+            elif kind == "albums":
+                album_key = str(value)
+                if album_key and album_key not in albums:
+                    albums.add(album_key)
+                    changed = True
+            elif kind == "artists":
+                artist_key = str(value)
+                if artist_key and artist_key not in artists:
+                    artists.add(artist_key)
+                    changed = True
         if not changed:
             return
         self.settings.bookmarks = {

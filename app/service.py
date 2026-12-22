@@ -53,6 +53,7 @@ from app.textutil import (
 
 WAVE_STATION = "user:onyourwave"
 DOWNLOADS_INDEX = CONFIG_DIR / "downloads.json"
+_DOWNLOADS_WRITE_REVISION = 0
 PROFILE_CACHE_PATH = CONFIG_DIR / "offline_profile.json"
 LIKES_CACHE_PATH = CONFIG_DIR / "offline_likes.json"
 AVATAR_CACHE_PATH = CONFIG_DIR / "avatar.img"
@@ -262,6 +263,10 @@ class MusicService:
         self._echo_cache_at = 0.0
         self.last_download_index_error = ""
         self._downloads_lock = threading.RLock()
+        self._downloads_snapshot_key: tuple | None = None
+        self._downloads_snapshot_index: dict[int, list[str]] = {}
+        self._downloads_snapshot_reverse: dict[str, int] = {}
+        self._downloads_snapshot_raw: dict[str, Any] = {}
         self._track_download_locks_guard = threading.Lock()
         self._track_download_locks: dict[int, threading.RLock] = {}
         self._liked_ids: list[int] = []
@@ -2085,24 +2090,77 @@ class MusicService:
         )
         return "file", path, "", 0
 
+    @staticmethod
+    def _path_cache_key(path) -> str:  # noqa: ANN001
+        try:
+            return os.path.normcase(os.path.abspath(os.fspath(path)))
+        except (TypeError, ValueError, OSError):
+            return os.path.normcase(str(path))
+
+    def _downloads_snapshot(
+        self,
+    ) -> tuple[dict[int, list[str]], dict[str, int], dict[str, Any]]:
+        """Кэш индекса загрузок, обновляемый по mtime/размеру файла."""
+        with self._downloads_lock:
+            try:
+                stat = DOWNLOADS_INDEX.stat()
+                signature = (
+                    str(DOWNLOADS_INDEX),
+                    int(stat.st_mtime_ns),
+                    int(stat.st_size),
+                    _DOWNLOADS_WRITE_REVISION,
+                )
+            except OSError:
+                signature = (
+                    str(DOWNLOADS_INDEX),
+                    -1,
+                    0,
+                    _DOWNLOADS_WRITE_REVISION,
+                )
+            if signature == self._downloads_snapshot_key:
+                return (
+                    self._downloads_snapshot_index,
+                    self._downloads_snapshot_reverse,
+                    self._downloads_snapshot_raw,
+                )
+            raw = self._read_raw_downloads()
+            index: dict[int, list[str]] = {}
+            reverse: dict[str, int] = {}
+            raw_tracks = raw.get("tracks")
+            if isinstance(raw_tracks, dict):
+                for key, value in raw_tracks.items():
+                    try:
+                        track_id = int(key)
+                    except (TypeError, ValueError):
+                        continue
+                    if isinstance(value, list):
+                        paths = [
+                            str(item) for item in value if str(item)
+                        ]
+                    else:
+                        text = str(value or "")
+                        paths = [text] if text else []
+                    if not track_id or not paths:
+                        continue
+                    index[track_id] = paths
+                    for raw_path in paths:
+                        reverse.setdefault(
+                            self._path_cache_key(raw_path), track_id
+                        )
+            self._downloads_snapshot_key = signature
+            self._downloads_snapshot_index = index
+            self._downloads_snapshot_reverse = reverse
+            self._downloads_snapshot_raw = raw
+            return index, reverse, raw
+
     def track_id_for_path(self, path: Path | str) -> int:
         """Ищет id трека для локального файла по индексу загрузок и тегам."""
-        try:
-            target = os.path.normcase(str(Path(path).resolve()))
-        except OSError:
-            target = os.path.normcase(str(path))
+        target = self._path_cache_key(path)
         with self._downloads_lock:
-            index = self._read_download_index()
-            for track_id, paths in index.items():
-                for raw in paths:
-                    try:
-                        candidate = os.path.normcase(
-                            str(Path(raw).resolve())
-                        )
-                    except OSError:
-                        candidate = os.path.normcase(str(raw))
-                    if candidate == target:
-                        return int(track_id)
+            _index, reverse, _raw = self._downloads_snapshot()
+            found = reverse.get(target)
+        if found is not None:
+            return int(found)
         info = self._read_audio_tag_info(Path(path))
         try:
             return int(info.get("track_id") or 0)
@@ -2113,21 +2171,22 @@ class MusicService:
         """Путь к скачанному файлу, если он сейчас доступен на диске."""
         track_id = int(track_id)
         with self._downloads_lock:
-            index = self._read_download_index()
-            for raw in index.get(track_id, []):
-                path = Path(raw)
-                try:
-                    if path.is_file() and path.stat().st_size > 0:
-                        return path
-                except OSError:
-                    continue
+            index, _reverse, _raw = self._downloads_snapshot()
+            paths = list(index.get(track_id, ()))
+        for raw in paths:
+            path = Path(raw)
+            try:
+                if path.is_file() and path.stat().st_size > 0:
+                    return path
+            except OSError:
+                continue
         return None
 
     def downloaded_path_map(self) -> dict[int, Path]:
         """Существующие скачанные файлы: id трека → первый доступный путь."""
         result: dict[int, Path] = {}
         with self._downloads_lock:
-            index = self._read_download_index()
+            index, _reverse, _raw = self._downloads_snapshot()
             for raw_id, paths in index.items():
                 try:
                     track_id = int(raw_id)
@@ -3179,6 +3238,7 @@ class MusicService:
 
     @staticmethod
     def _write_raw_downloads(data: dict[str, Any]) -> bool:
+        global _DOWNLOADS_WRITE_REVISION
         path = DOWNLOADS_INDEX
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -3192,6 +3252,7 @@ class MusicService:
                 encoding="utf-8",
             )
             tmp.replace(path)
+            _DOWNLOADS_WRITE_REVISION += 1
             return True
         except OSError as exc:
             logger.warning("не удалось сохранить downloads.json: %s", exc)
@@ -3234,7 +3295,7 @@ class MusicService:
         """Сохранённые загрузки альбомов с проверкой файлов."""
         result: dict[int, dict[str, Any]] = {}
         with self._downloads_lock:
-            data = self._read_raw_downloads()
+            _index, _reverse, data = self._downloads_snapshot()
             raw = data.get("albums")
             if not isinstance(raw, dict):
                 return {}
