@@ -155,6 +155,9 @@ class PlaylistTile(QWidget):
         self._playlist = dict(playlist)
         self.playlist_key = _playlist_key(self._playlist)
         self._width = 170
+        self._animated_covers = False
+        self._playback_active = False
+        self._playback_playing = False
         self.setObjectName("albumCard")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -231,8 +234,21 @@ class PlaylistTile(QWidget):
         )
         self.play_bars.raise_()
 
+    def set_animated(self, animated: bool) -> None:
+        self._animated_covers = bool(animated)
+        self.cover.set_animated_mode(
+            "case" if self._animated_covers else None
+        )
+        active_now = self._playback_active and self._playback_playing
+        self.cover.set_spinning(active_now)
+        self.play_bars.set_active(active_now and not self._animated_covers)
+
     def set_playback(self, active: bool, playing: bool) -> None:
-        self.play_bars.set_active(bool(active) and bool(playing))
+        self._playback_active = bool(active)
+        self._playback_playing = bool(playing)
+        active_now = self._playback_active and self._playback_playing
+        self.play_bars.set_active(active_now and not self._animated_covers)
+        self.cover.set_spinning(active_now)
 
     def enterEvent(self, event) -> None:  # noqa: N802, ANN001
         self._place_cover(True)
@@ -266,6 +282,7 @@ class EchoTrackTile(QWidget):
         self._width = 170
         self._current = False
         self._playing = False
+        self._animated_covers = False
         self.setObjectName("trackCoverCard")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -343,7 +360,15 @@ class EchoTrackTile(QWidget):
         )
         self.play_glyph.raise_()
 
+    def set_animated(self, animated: bool) -> None:
+        self._animated_covers = bool(animated)
+        self.cover.set_animated_mode(
+            "disc" if self._animated_covers else None
+        )
+        self._sync_play_glyph()
+
     def _sync_play_glyph(self) -> None:
+        self.cover.set_spinning(self._current and self._playing)
         if self._current or self.underMouse():
             self.play_glyph.set_playing(
                 self._current and self._playing
@@ -397,6 +422,7 @@ class EchoTrackTiles(QWidget):
         self._tracks: list[Track] = []
         self._current_id: int | None = None
         self._playing = False
+        self._animated_covers = False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
@@ -411,6 +437,16 @@ class EchoTrackTiles(QWidget):
         )
         self.scroll = self.grid_view.scroll
         layout.addWidget(self.grid_view, 1)
+
+    @property
+    def animated_covers(self) -> bool:
+        return self._animated_covers
+
+    def set_animated_covers(self, animated: bool) -> None:
+        animated = bool(animated)
+        self._animated_covers = animated
+        for card in self.grid_view.materialized_cards():
+            card.set_animated(animated)
 
     @property
     def tracks(self) -> list[Track]:
@@ -429,6 +465,7 @@ class EchoTrackTiles(QWidget):
     def _make_tile(self, track, parent: QWidget) -> EchoTrackTile:
         tile = EchoTrackTile(self._loader, track, parent)
         tile.clicked.connect(self.playRequested.emit)
+        tile.set_animated(self._animated_covers)
         tile.set_current(
             self._current_id is not None
             and int(track.id) == self._current_id
@@ -483,6 +520,7 @@ class PlaylistGrid(QWidget):
         self._playlists: list[dict] = []
         self._playback_keys: set[str] = set()
         self._playing = False
+        self._animated_covers = False
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 2, 0, 0)
@@ -499,6 +537,16 @@ class PlaylistGrid(QWidget):
         self.scroll = self.grid_view.scroll
         layout.addWidget(self.grid_view)
         self.scroll.hide()
+
+    @property
+    def animated_covers(self) -> bool:
+        return self._animated_covers
+
+    def set_animated_covers(self, animated: bool) -> None:
+        animated = bool(animated)
+        self._animated_covers = animated
+        for card in self.grid_view.materialized_cards():
+            card.set_animated(animated)
 
     @property
     def count(self) -> int:
@@ -531,6 +579,7 @@ class PlaylistGrid(QWidget):
             title_top=7,
         )
         tile.clicked.connect(self.selected.emit)
+        tile.set_animated(self._animated_covers)
         tile.set_playback(
             tile.playlist_key in self._playback_keys, self._playing
         )
@@ -571,6 +620,7 @@ class PlaylistRail(QWidget):
         self._tiles: list[PlaylistTile] = []
         self._playback_keys: set[str] = set()
         self._playing = False
+        self._animated_covers = False
         self._columns = 0
         self._tile_width = 0
         self._tile_target = TILE_TARGET
@@ -579,6 +629,16 @@ class PlaylistRail(QWidget):
         self._layout_timer.setInterval(500)
         self._layout_timer.timeout.connect(self._rebuild)
         self.flow = FlowLayout(self, margin=0, spacing=self.SPACING)
+
+    @property
+    def animated_covers(self) -> bool:
+        return self._animated_covers
+
+    def set_animated_covers(self, animated: bool) -> None:
+        animated = bool(animated)
+        self._animated_covers = animated
+        for tile in self._tiles:
+            tile.set_animated(animated)
 
     @property
     def count(self) -> int:
@@ -631,6 +691,7 @@ class PlaylistRail(QWidget):
             tile_height = tile_width + 74
             for playlist in self._playlists:
                 tile = PlaylistTile(self._loader, playlist, self)
+                tile.set_animated(self._animated_covers)
                 tile.set_tile_width(tile_width)
                 tile.setFixedHeight(tile_height)
                 tile.clicked.connect(self.selected.emit)
@@ -751,6 +812,9 @@ class EchoHero(QWidget):
         super().__init__(parent)
         self.playlist_key = ""
         self._playlist: dict | None = None
+        self._animated_covers = False
+        self._playback_active = False
+        self._playback_playing = False
         self.setObjectName("echoHeroCard")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -817,8 +881,21 @@ class EchoHero(QWidget):
         )
         self.cover.set_url(str(self._playlist.get("cover") or ""), "400x400")
 
+    def set_animated(self, animated: bool) -> None:
+        self._animated_covers = bool(animated)
+        self.cover.set_animated_mode(
+            "case" if self._animated_covers else None
+        )
+        active_now = self._playback_active and self._playback_playing
+        self.cover.set_spinning(active_now)
+        self.play_bars.set_active(active_now and not self._animated_covers)
+
     def set_playback(self, active: bool, playing: bool) -> None:
-        self.play_bars.set_active(bool(active) and bool(playing))
+        self._playback_active = bool(active)
+        self._playback_playing = bool(playing)
+        active_now = self._playback_active and self._playback_playing
+        self.play_bars.set_active(active_now and not self._animated_covers)
+        self.cover.set_spinning(active_now)
 
     def mousePressEvent(self, event) -> None:  # noqa: N802, ANN001
         if (
@@ -1037,6 +1114,7 @@ class RadioPage(QWidget):
     downloadCancelRequested = Signal()
     searchTilesChanged = Signal(bool)
     searchTileSizeChanged = Signal(int)
+    searchAnimatedCoversChanged = Signal(bool)
     localFolderOrbitRequested = Signal(bool)
     localBookmarkRequested = Signal()
     seedWaveRequested = Signal()
@@ -1100,6 +1178,7 @@ class RadioPage(QWidget):
         self._artist_text = "Персональный поток треков"
         self._resize_repaint_pending = False
         self._search_tile_target = TILE_TARGET
+        self._search_animated_covers = False
         self._position = 0
         self._duration = 0
         self._show_remaining = False
@@ -3889,6 +3968,28 @@ class RadioPage(QWidget):
     def _toggle_search_tiles(self, checked: bool) -> None:
         self.set_search_tiles_in_groups(checked, notify=True)
 
+    @property
+    def search_animated_covers(self) -> bool:
+        return self._search_animated_covers
+
+    def set_search_animated_covers(
+        self, active: bool, notify: bool = False
+    ) -> None:
+        active = bool(active)
+        changed = active != self._search_animated_covers
+        self._search_animated_covers = active
+        self.echo_playlist_tiles.set_animated_covers(active)
+        self.echo_category_grid.set_animated_covers(active)
+        for rail in self._echo_rails:
+            rail.set_animated_covers(active)
+        if self._echo_hero is not None:
+            self._echo_hero.set_animated(active)
+        if notify and changed:
+            self.searchAnimatedCoversChanged.emit(active)
+
+    def _toggle_search_animated_covers(self, checked: bool) -> None:
+        self.set_search_animated_covers(checked, notify=True)
+
     def set_search_tile_target(self, value: int) -> None:
         value = max(TILE_MIN, min(TILE_MAX, int(value)))
         if value == self._search_tile_target:
@@ -3936,6 +4037,10 @@ class RadioPage(QWidget):
         action.setCheckable(True)
         action.setChecked(self._search_tiles_in_groups)
         action.triggered.connect(self._toggle_search_tiles)
+        animated = menu.addAction("Анимированная обложка")
+        animated.setCheckable(True)
+        animated.setChecked(self._search_animated_covers)
+        animated.triggered.connect(self._toggle_search_animated_covers)
         menu.addSeparator()
         add_tile_size_submenu(
             menu,
@@ -4207,6 +4312,7 @@ class RadioPage(QWidget):
         self.echo_home_layout.addWidget(self._add_echo_header(title))
         rail = PlaylistRail(self._loader, self.echo_home_content)
         rail.set_tile_target(self._search_tile_target)
+        rail.set_animated_covers(self._search_animated_covers)
         rail.set_playlists(playlists)
         rail.set_playback(
             self._echo_playback_keys(), self._echo_playing
@@ -4264,6 +4370,7 @@ class RadioPage(QWidget):
         ]
         if season_playlists:
             hero = EchoHero(self._loader, self.echo_home_content)
+            hero.set_animated(self._search_animated_covers)
             hero.set_playlist(
                 str(season.get("title") or "Подборка"),
                 season_playlists[0],

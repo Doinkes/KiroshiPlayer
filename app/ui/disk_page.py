@@ -209,6 +209,7 @@ class DiskTile(QWidget):
         self._current = False
         self._playing = False
         self._inside_playing = False
+        self._animated_covers = False
         self._width = 170
         self.setProperty("active", "false")
         self.setObjectName(
@@ -321,6 +322,24 @@ class DiskTile(QWidget):
         self._folder_icon.raise_()
         return self._folder_icon
 
+    def _update_folder_icon(self) -> None:
+        # В анимированном виде папка/альбом/исполнитель — это диск
+        # в прозрачном боксе, отдельная иконка папки не нужна.
+        if self._folder and not self._animated_covers:
+            self._ensure_folder_icon()
+        elif self._folder_icon is not None:
+            self._folder_icon.hide()
+
+    def set_animated(self, animated: bool) -> None:
+        animated = bool(animated)
+        self._animated_covers = animated
+        mode = None
+        if animated:
+            mode = "disc" if self._kind == "track" else "case"
+        self.cover.set_animated_mode(mode)
+        self._update_folder_icon()
+        self._sync_play_glyph()
+
     def set_entry(self, entry: DiskEntry) -> None:
         """Переиспользует плитку из пула под другую запись."""
         self.entry = entry
@@ -346,10 +365,7 @@ class DiskTile(QWidget):
         self.title_label.setText(entry.title)
         self.meta_label.setText(entry.subtitle)
         self.cover.set_url(entry.cover_url, "600x600")
-        if entry.folder:
-            self._ensure_folder_icon()
-        elif self._folder_icon is not None:
-            self._folder_icon.hide()
+        self._update_folder_icon()
         if self.bookmark_button is not None:
             self.bookmark_button.set_on(self._bookmarked)
             self.bookmark_button.setToolTip(
@@ -367,6 +383,7 @@ class DiskTile(QWidget):
 
     def release_cover(self) -> None:
         """Освобождает память обложки у плитки, уехавшей в пул."""
+        self.cover.set_spinning(False)
         self.cover.clear()
 
     def set_tile_width(self, width: int) -> None:
@@ -420,6 +437,12 @@ class DiskTile(QWidget):
         restyle(self)
 
     def _sync_play_glyph(self) -> None:
+        if self.cover is not None:
+            if self._kind == "track":
+                spinning = self._current and self._playing
+            else:
+                spinning = self._inside_playing and self._playing
+            self.cover.set_spinning(spinning)
         if self.play_glyph is not None:
             if self._current or self.underMouse():
                 self.play_glyph.set_playing(
@@ -430,8 +453,11 @@ class DiskTile(QWidget):
             else:
                 self.play_glyph.hide()
         if self.play_bars is not None:
+            # В анимированном режиме вместо кружка эквалайзера —
+            # вращающийся диск в боксе.
             self.play_bars.set_state(
-                self._inside_playing, self._playing
+                self._inside_playing and not self._animated_covers,
+                self._playing,
             )
 
     def enterEvent(self, event) -> None:  # noqa: N802, ANN001
@@ -520,6 +546,7 @@ class DiskGrid(QWidget):
         self._embedded = bool(embedded)
         self._outer_scroll = outer_scroll
         self._highlight_inside = True
+        self._animated_covers = False
         self._entries: list[DiskEntry] = []
         self._cards: dict[int, DiskTile] = {}
         self._pool: dict[tuple[str, bool], list[DiskTile]] = {}
@@ -621,6 +648,16 @@ class DiskGrid(QWidget):
     def set_inside_highlight(self, enabled: bool) -> None:
         """Подсветка альбомов/папок с играющим треком."""
         self._highlight_inside = bool(enabled)
+
+    @property
+    def animated_covers(self) -> bool:
+        return self._animated_covers
+
+    def set_animated_covers(self, animated: bool) -> None:
+        animated = bool(animated)
+        self._animated_covers = animated
+        for card in list(self._cards.values()):
+            card.set_animated(animated)
 
     def _scroll_bar(self):  # noqa: ANN202
         if self.scroll is not None:
@@ -966,6 +1003,7 @@ class DiskGrid(QWidget):
         else:
             card.set_tile_width(self._tile_width)
             card.set_entry(entry)
+        card.set_animated(self._animated_covers)
         card.set_cue(
             bool(
                 entry.track is not None
@@ -1160,6 +1198,9 @@ class DiskViewPage(QWidget):
         if self.subtitle_label is not None:
             self.subtitle_label.setText(subtitle)
 
+    def set_animated_covers(self, animated: bool) -> None:
+        self.grid.set_animated_covers(animated)
+
 
 class BookmarkSection(QWidget):
     """Одна категория закладок: заголовок и плитки под ним."""
@@ -1178,6 +1219,7 @@ class BookmarkSection(QWidget):
         super().__init__(parent)
         self.entries = list(entries)
         self._tiles: list[DiskTile] = []
+        self._animated_covers = False
         self._columns = 0
         self._tile_width = 0
         self._tile_target = max(
@@ -1209,6 +1251,7 @@ class BookmarkSection(QWidget):
                 track_id=entry.track_id,
                 bookmarked=entry.bookmarked,
             )
+            tile.set_animated(self._animated_covers)
             tile.set_tile_width(self._tile_target)
             tile.clicked.connect(
                 lambda value=entry: self.activated.emit(value)
@@ -1263,6 +1306,12 @@ class BookmarkSection(QWidget):
             if index < len(flags):
                 tile.set_bookmarked(bool(flags[index]))
 
+    def set_animated_covers(self, animated: bool) -> None:
+        animated = bool(animated)
+        self._animated_covers = animated
+        for tile in self._tiles:
+            tile.set_animated(animated)
+
 
 class DiskBookmarksView(QWidget):
     """Все закладки «Проводника», сгруппированные по категориям."""
@@ -1279,6 +1328,7 @@ class DiskBookmarksView(QWidget):
         self._tile_target = TILE_TARGET
         self._current_id: int | None = None
         self._playing = False
+        self._animated_covers = False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
@@ -1397,6 +1447,7 @@ class DiskBookmarksView(QWidget):
             )
             self._sections.append(section)
         for section in self._sections:
+            section.set_animated_covers(self._animated_covers)
             section._reflow()
             # Плитки пересоздаются вместе с фильтром закладок, поэтому
             # текущий трек и состояние плеера нужно применить заново.
@@ -1481,6 +1532,12 @@ class DiskBookmarksView(QWidget):
         for section in self._sections:
             section.set_playing(self._playing)
 
+    def set_animated_covers(self, animated: bool) -> None:
+        animated = bool(animated)
+        self._animated_covers = animated
+        for section in self._sections:
+            section.set_animated_covers(animated)
+
     def sync_bookmarks(self, flags: list[bool]) -> None:
         offset = 0
         for section in self._sections:
@@ -1553,6 +1610,9 @@ class SearchSection(QWidget):
     def set_playing(self, playing: bool) -> None:
         self.grid.set_playing(playing)
 
+    def set_animated_covers(self, animated: bool) -> None:
+        self.grid.set_animated_covers(animated)
+
     def sync_bookmarks(self, flags: list[bool]) -> None:
         self.grid.sync_bookmarks(flags)
 
@@ -1573,6 +1633,7 @@ class DiskSearchView(QWidget):
         self._tile_target = TILE_TARGET
         self._current_id: int | None = None
         self._playing = False
+        self._animated_covers = False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
@@ -1670,6 +1731,7 @@ class DiskSearchView(QWidget):
             )
             self._sections.append(section)
         for section in self._sections:
+            section.set_animated_covers(self._animated_covers)
             section.set_current(self._current_id)
             section.set_playing(self._playing)
         self.content.updateGeometry()
@@ -1732,6 +1794,12 @@ class DiskSearchView(QWidget):
         for section in self._sections:
             section.set_playing(self._playing)
 
+    def set_animated_covers(self, animated: bool) -> None:
+        animated = bool(animated)
+        self._animated_covers = animated
+        for section in self._sections:
+            section.set_animated_covers(animated)
+
     def sync_bookmarks(self, flags: list[bool]) -> None:
         offset = 0
         for section in self._sections:
@@ -1781,6 +1849,9 @@ class DiskPage(QWidget):
         self._tracks: list[DiskTrack] = []
         self._nav_stack: list[tuple] = []
         self._view_mode = self._settings.disk_view
+        self._animated_covers = bool(
+            getattr(self._settings, "disk_animated_covers", False)
+        )
         self._search_query = ""
         self._pending_search_text = ""
         self._tile_target = self._settings.disk_tile_size
@@ -1986,10 +2057,12 @@ class DiskPage(QWidget):
             page.grid.bookmarkRequested.connect(
                 self._on_grid_bookmark
             )
+            page.set_animated_covers(self._animated_covers)
             self.content_stack.addWidget(page)
         self.bookmarks_view = DiskBookmarksView(
             self._loader, self.content_page
         )
+        self.bookmarks_view.set_animated_covers(self._animated_covers)
         self.bookmarks_view.activated.connect(self._open_entry)
         self.bookmarks_view.bookmarkRequested.connect(
             self._on_grid_bookmark
@@ -1998,6 +2071,7 @@ class DiskPage(QWidget):
         self.search_view = DiskSearchView(
             self._loader, self.content_page
         )
+        self.search_view.set_animated_covers(self._animated_covers)
         self.search_view.activated.connect(self._open_entry)
         self.search_view.bookmarkRequested.connect(
             self._on_grid_bookmark
@@ -2018,6 +2092,18 @@ class DiskPage(QWidget):
         QTimer.singleShot(0, self._place_top_buttons)
 
     # ------------------------------------------------------------------ API
+
+    @property
+    def animated_covers(self) -> bool:
+        return self._animated_covers
+
+    def set_animated_covers(self, active: bool) -> None:
+        active = bool(active)
+        self._animated_covers = active
+        for page in self._grid_pages():
+            page.set_animated_covers(active)
+        self.bookmarks_view.set_animated_covers(active)
+        self.search_view.set_animated_covers(active)
 
     @property
     def playback_tracks(self) -> list[DiskTrack]:
@@ -4349,6 +4435,10 @@ class DiskPage(QWidget):
         group_tiles.setCheckable(True)
         group_tiles.setChecked(self._settings.disk_tiles_in_groups)
         group_tiles.triggered.connect(self._toggle_group_tiles)
+        animated_covers = menu.addAction("Анимированная обложка")
+        animated_covers.setCheckable(True)
+        animated_covers.setChecked(self._animated_covers)
+        animated_covers.triggered.connect(self._toggle_animated_covers)
         add_tile_size_submenu(
             menu, self._tile_target, self._apply_tile_target
         )
@@ -4421,6 +4511,18 @@ class DiskPage(QWidget):
         self._settings.disk_tiles_in_groups = bool(checked)
         self._render()
         self._schedule_center_current(animated=False)
+
+    def _toggle_animated_covers(self, checked: bool) -> None:
+        checked = bool(checked)
+        if checked == self._animated_covers:
+            return
+        self._settings.disk_animated_covers = checked
+        self.set_animated_covers(checked)
+        for page in self._grid_pages():
+            page.grid.update()
+            if page.grid.scroll is not None:
+                page.grid.scroll.viewport().update()
+        self.update()
 
     def set_bookmarks_only(
         self, only: bool, *, reset_to_root: bool = False

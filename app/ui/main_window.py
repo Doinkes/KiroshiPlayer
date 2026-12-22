@@ -521,6 +521,7 @@ class TrackCoverCard(QWidget):
         self._likes_visible = True
         self._current = False
         self._playing = False
+        self._animated_covers = False
         self._width = 170
         self.setObjectName("trackCoverCard")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -647,7 +648,14 @@ class TrackCoverCard(QWidget):
         ):
             button.raise_()
 
+    def set_animated(self, animated: bool) -> None:
+        animated = bool(animated)
+        self._animated_covers = animated
+        self.cover.set_animated_mode("disc" if animated else None)
+        self._sync_play_glyph()
+
     def _sync_play_glyph(self) -> None:
+        self.cover.set_spinning(self._current and self._playing)
         if self._current or self.underMouse():
             self.play_glyph.set_playing(self._playing)
             self.play_glyph.show()
@@ -796,6 +804,7 @@ class TrackCoverPage(QWidget):
         self._signature: tuple | None = None
         self._current_id: int | None = None
         self._playing = False
+        self._animated_covers = False
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -811,6 +820,16 @@ class TrackCoverPage(QWidget):
         self.scroll = self.grid_view.scroll
         self.content = self.grid_view.content
         layout.addWidget(self.grid_view, 1)
+
+    @property
+    def animated_covers(self) -> bool:
+        return self._animated_covers
+
+    def set_animated_covers(self, animated: bool) -> None:
+        animated = bool(animated)
+        self._animated_covers = animated
+        for card in self.grid_view.materialized_cards():
+            card.set_animated(animated)
 
     @property
     def tracks(self) -> list[Track]:
@@ -991,6 +1010,7 @@ class TrackCoverPage(QWidget):
         card.bookmarkToggled.connect(self.bookmarkRequested.emit)
         card.likeToggled.connect(self.likeRequested.emit)
         card.downloadRequested.connect(self.downloadRequested.emit)
+        card.set_animated(self._animated_covers)
         card.set_likes_enabled(self._likes_enabled)
         card.set_likes_visible(self._likes_visible)
         card.set_downloading(track_id in self._downloading_ids)
@@ -1044,6 +1064,7 @@ class LikesCard(QWidget):
         self._bookmarked = bool(bookmarked)
         self._contains_current = False
         self._playing = False
+        self._animated_covers = False
         self.setObjectName("albumCard")
         self.setProperty("active", "false")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -1141,6 +1162,17 @@ class LikesCard(QWidget):
         self.play_bars.raise_()
         self._place_bookmark()
 
+    def set_animated(self, animated: bool) -> None:
+        self._animated_covers = bool(animated)
+        self.cover.set_animated_mode(
+            "case" if self._animated_covers else None
+        )
+        active = self._contains_current and self._playing
+        self.cover.set_spinning(active)
+        # В анимированном виде играющий диск/бокс сам показывает
+        # вращение, кружок эквалайзера поверх него не нужен.
+        self.play_bars.set_active(active and not self._animated_covers)
+
     def set_playback(self, contains_current: bool, playing: bool) -> None:
         self._contains_current = bool(contains_current)
         self._playing = bool(playing)
@@ -1148,9 +1180,9 @@ class LikesCard(QWidget):
         if self.property("active") != value:
             self.setProperty("active", value)
             restyle(self)
-        self.play_bars.set_active(
-            self._contains_current and self._playing
-        )
+        active = self._contains_current and self._playing
+        self.play_bars.set_active(active and not self._animated_covers)
+        self.cover.set_spinning(active)
 
     def _place_bookmark(self) -> None:
         side = self._cover_side(self.underMouse())
@@ -1218,6 +1250,7 @@ class LikesGridPage(QWidget):
         self._signature: tuple | None = None
         self._playback_id: int | None = None
         self._playback_playing = False
+        self._animated_covers = False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(14)
@@ -1265,6 +1298,16 @@ class LikesGridPage(QWidget):
         self.scroll = self.grid_view.scroll
         self.content = self.grid_view.content
         layout.addWidget(self.grid_view, 1)
+
+    @property
+    def animated_covers(self) -> bool:
+        return self._animated_covers
+
+    def set_animated_covers(self, animated: bool) -> None:
+        animated = bool(animated)
+        self._animated_covers = animated
+        for card in self.grid_view.materialized_cards():
+            card.set_animated(animated)
 
     def set_items(
         self,
@@ -1408,6 +1451,7 @@ class LikesGridPage(QWidget):
                     self.albumBookmarkRequested.emit(key, checked)
                 )
             )
+            card.set_animated(self._animated_covers)
             card.set_playback(
                 self._contains_track(album), self._playback_playing
             )
@@ -1429,6 +1473,7 @@ class LikesGridPage(QWidget):
                 self.artistBookmarkRequested.emit(key, checked)
             )
         )
+        card.set_animated(self._animated_covers)
         card.set_playback(
             self._contains_track(artist), self._playback_playing
         )
@@ -1602,6 +1647,7 @@ class LikesBookmarksView(QWidget):
         self._track_cards: dict[int, TrackCoverCard] = {}
         self._album_cards: dict[str, LikesCard] = {}
         self._artist_cards: dict[str, LikesCard] = {}
+        self._animated_covers = False
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -1714,6 +1760,20 @@ class LikesBookmarksView(QWidget):
             int(track_id) for track_id in (track_ids or [])
         }
 
+    @property
+    def animated_covers(self) -> bool:
+        return self._animated_covers
+
+    def set_animated_covers(self, animated: bool) -> None:
+        animated = bool(animated)
+        self._animated_covers = animated
+        for card in self._track_cards.values():
+            card.set_animated(animated)
+        for card in self._album_cards.values():
+            card.set_animated(animated)
+        for card in self._artist_cards.values():
+            card.set_animated(animated)
+
     def _make_card(
         self, kind: str, entry, parent: QWidget  # noqa: ANN001
     ) -> QWidget:
@@ -1734,6 +1794,7 @@ class LikesBookmarksView(QWidget):
                 self.bookmarkTrackRequested.emit
             )
             card.downloadRequested.connect(self.downloadRequested.emit)
+            card.set_animated(self._animated_covers)
             card.set_likes_enabled(self._likes_enabled)
             card.set_likes_visible(self._likes_visible)
             card.set_downloading(track_id in self._downloading_ids)
@@ -1759,6 +1820,7 @@ class LikesBookmarksView(QWidget):
                     self.bookmarkAlbumRequested.emit(key, checked)
                 )
             )
+            card.set_animated(self._animated_covers)
             card.set_playback(
                 self._contains_track(album.track_ids), self._playing
             )
@@ -1781,6 +1843,7 @@ class LikesBookmarksView(QWidget):
                 self.bookmarkArtistRequested.emit(key, checked)
             )
         )
+        card.set_animated(self._animated_covers)
         card.set_playback(
             self._contains_track(artist.track_ids), self._playing
         )
@@ -2090,6 +2153,7 @@ class TrackPage(QWidget):
     """«Звёзды»: список, плитки альбомов и плитки исполнителей."""
 
     viewChanged = Signal(str)
+    animatedCoversChanged = Signal(bool)
     tracksViewChanged = Signal(bool)
     groupTilesChanged = Signal(bool)
     tileSizeChanged = Signal(int)
@@ -2114,6 +2178,7 @@ class TrackPage(QWidget):
         self._bookmarks_only = False
         self._search_query = ""
         self._tiles_in_groups = False
+        self._animated_covers = False
         self._tile_target = LAZY_TILE_TARGET
         self._view_mode = "list"
         self._nav_stack: list[tuple[str, str]] = []
@@ -2288,6 +2353,29 @@ class TrackPage(QWidget):
     @property
     def view_mode(self) -> str:
         return self._view_mode
+
+    @property
+    def animated_covers(self) -> bool:
+        return self._animated_covers
+
+    def set_animated_covers(
+        self, active: bool, notify: bool = False
+    ) -> None:
+        active = bool(active)
+        changed = active != self._animated_covers
+        self._animated_covers = active
+        self.cover_page.set_animated_covers(active)
+        for page in (
+            self.grid_page,
+            self.artists_grid_page,
+            self.artist_grid_page,
+        ):
+            page.set_animated_covers(active)
+        bookmarks = getattr(self, "bookmarks_view", None)
+        if bookmarks is not None:
+            bookmarks.set_animated_covers(active)
+        if notify and changed:
+            self.animatedCoversChanged.emit(active)
 
     @property
     def bookmarks_only(self) -> bool:
@@ -3303,6 +3391,10 @@ class TrackPage(QWidget):
         group_tiles.setCheckable(True)
         group_tiles.setChecked(self._tiles_in_groups)
         group_tiles.triggered.connect(self._toggle_tiles_in_groups)
+        animated_covers = menu.addAction("Анимированная обложка")
+        animated_covers.setCheckable(True)
+        animated_covers.setChecked(self._animated_covers)
+        animated_covers.triggered.connect(self._toggle_animated_covers)
         add_tile_size_submenu(menu, self._tile_target, self.set_tile_target)
         only_bookmarks = menu.addAction("Закладки")
         only_bookmarks.setCheckable(True)
@@ -3337,6 +3429,9 @@ class TrackPage(QWidget):
 
     def _toggle_tiles_in_groups(self, checked: bool) -> None:
         self.set_tiles_in_groups(checked, notify=True)
+
+    def _toggle_animated_covers(self, checked: bool) -> None:
+        self.set_animated_covers(checked, notify=True)
 
     def _toggle_bookmarks_filter(self, checked: bool) -> None:
         self.set_bookmarks_only(
@@ -5026,8 +5121,14 @@ class MainPage(QWidget):
         self.radio_page.set_search_tile_target(
             self.settings.search_tile_size
         )
+        self.radio_page.set_search_animated_covers(
+            self.settings.search_animated_covers
+        )
         self.likes_page = TrackPage(self.loader)
         self.likes_page.viewChanged.connect(self._on_likes_view_changed)
+        self.likes_page.animatedCoversChanged.connect(
+            self._on_likes_animated_covers_changed
+        )
         self.likes_page.groupTilesChanged.connect(
             self._on_likes_group_tiles_changed
         )
@@ -5063,6 +5164,9 @@ class MainPage(QWidget):
         )
         self._reload_bookmarks(sync_disk=False)
         self.likes_page.set_view_mode(self.settings.likes_view)
+        self.likes_page.set_animated_covers(
+            self.settings.likes_animated_covers
+        )
         self.likes_page.set_tiles_in_groups(
             self.settings.likes_tiles_in_groups
         )
@@ -5269,6 +5373,9 @@ class MainPage(QWidget):
         )
         self.radio_page.searchTileSizeChanged.connect(
             self._on_search_tile_size_changed
+        )
+        self.radio_page.searchAnimatedCoversChanged.connect(
+            self._on_search_animated_covers_changed
         )
         self.radio_page.timerToggleRequested.connect(self._toggle_timer_panel)
         self.radio_page.timerStartRequested.connect(self._start_timer)
@@ -7631,6 +7738,9 @@ class MainPage(QWidget):
             return
         self._ensure_likes_groups()
 
+    def _on_likes_animated_covers_changed(self, active: bool) -> None:
+        self.settings.likes_animated_covers = bool(active)
+
     def _on_likes_group_tiles_changed(self, active: bool) -> None:
         self.settings.likes_tiles_in_groups = bool(active)
 
@@ -7642,6 +7752,9 @@ class MainPage(QWidget):
 
     def _on_search_tile_size_changed(self, value: int) -> None:
         self.settings.search_tile_size = int(value)
+
+    def _on_search_animated_covers_changed(self, active: bool) -> None:
+        self.settings.search_animated_covers = bool(active)
 
     def _on_bookmarks_filter_changed(self, only: bool) -> None:
         self.settings.likes_bookmarks_only = bool(only)
@@ -13940,16 +14053,25 @@ class MainPage(QWidget):
         self._scan_downloads()
         self._reload_bookmarks()
         self.likes_page.set_view_mode(self.settings.likes_view)
+        self.likes_page.set_animated_covers(
+            self.settings.likes_animated_covers
+        )
         self.likes_page.set_tiles_in_groups(
             self.settings.likes_tiles_in_groups
         )
         self.likes_page.set_tile_target(self.settings.likes_tile_size)
+        self.disk_page.set_animated_covers(
+            self.settings.disk_animated_covers
+        )
         self.disk_page._apply_tile_target(self.settings.disk_tile_size)
         self.radio_page.set_search_tiles_in_groups(
             self.settings.search_tiles_in_groups
         )
         self.radio_page.set_search_tile_target(
             self.settings.search_tile_size
+        )
+        self.radio_page.set_search_animated_covers(
+            self.settings.search_animated_covers
         )
         self.likes_page.set_bookmarks_only(
             self.settings.likes_bookmarks_only

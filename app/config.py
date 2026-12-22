@@ -40,13 +40,16 @@ logger = logging.getLogger("kiroshi.config")
 VIEW_SETTING_KEYS = frozenset(
     {
         "likes_view",
+        "likes_animated_covers",
         "likes_bookmarks_only",
         "likes_tiles_in_groups",
         "likes_tile_size",
         "search_tile_size",
         "search_tiles_in_groups",
+        "search_animated_covers",
         "albums_tile_size",
         "disk_view",
+        "disk_animated_covers",
         "disk_tile_size",
         "disk_nav",
         "disk_tiles_in_groups",
@@ -116,10 +119,12 @@ class Settings:
         "download_dir": str(DEFAULT_DOWNLOAD_DIR),
         "likes_page_size": 200,
         "likes_view": "cover",
+        "likes_animated_covers": False,
         "likes_tiles_in_groups": False,
         "likes_tile_size": 220,
         "search_tile_size": 220,
         "search_tiles_in_groups": False,
+        "search_animated_covers": False,
         "albums_tile_size": 220,
         "likes_bookmarks_only": False,
         "bookmarks": empty_bookmarks(),
@@ -164,6 +169,7 @@ class Settings:
         "download_covers": True,
         "disk_music_dir": "",
         "disk_view": "folders",
+        "disk_animated_covers": False,
         "disk_nav": [],
         "disk_tiles_in_groups": False,
         "disk_tile_size": 220,
@@ -758,6 +764,14 @@ class Settings:
         self.set("likes_view", value)
 
     @property
+    def likes_animated_covers(self) -> bool:
+        return bool(self._data.get("likes_animated_covers", False))
+
+    @likes_animated_covers.setter
+    def likes_animated_covers(self, value: bool) -> None:
+        self.set("likes_animated_covers", bool(value))
+
+    @property
     def likes_bookmarks_only(self) -> bool:
         return bool(self._data.get("likes_bookmarks_only", False))
 
@@ -802,6 +816,14 @@ class Settings:
         self.set("search_tiles_in_groups", bool(value))
 
     @property
+    def search_animated_covers(self) -> bool:
+        return bool(self._data.get("search_animated_covers", False))
+
+    @search_animated_covers.setter
+    def search_animated_covers(self, value: bool) -> None:
+        self.set("search_animated_covers", bool(value))
+
+    @property
     def albums_tile_size(self) -> int:
         return max(
             150, min(420, int(self._data.get("albums_tile_size", 220)))
@@ -826,6 +848,14 @@ class Settings:
         if value not in {"list", "cover", "albums", "artists", "folders"}:
             value = "folders"
         self.set("disk_view", value)
+
+    @property
+    def disk_animated_covers(self) -> bool:
+        return bool(self._data.get("disk_animated_covers", False))
+
+    @disk_animated_covers.setter
+    def disk_animated_covers(self, value: bool) -> None:
+        self.set("disk_animated_covers", bool(value))
 
     @property
     def disk_nav(self) -> list[dict]:

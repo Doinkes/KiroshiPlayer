@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import time
 from collections import OrderedDict
 
 from PySide6.QtCore import (
@@ -11,6 +12,7 @@ from PySide6.QtCore import (
     QRectF,
     QSize,
     Qt,
+    QTimer,
     QUrl,
     Signal,
 )
@@ -32,6 +34,14 @@ from PySide6.QtNetwork import (
 )
 from PySide6.QtWidgets import QWidget
 
+from app.animated_cover import (
+    COVER_MODE_CASE,
+    COVER_MODE_DISC,
+    SPIN_DEG_PER_SEC,
+    animated_overlay,
+    paint_animated_cover,
+    pattern_seed_for,
+)
 from app.config import COVER_CACHE_DIR
 from app.workers import run_task
 
@@ -505,8 +515,138 @@ class CoverView(QWidget):
         self._url = ""
         self._size = "200x200"
         self._requested = False
+        self._animated_mode: str | None = None
+        self._spin_requested = False
+        self._spin_angle = 0.0
+        self._last_spin_tick = 0.0
+        self._spin_timer = QTimer(self)
+        self._spin_timer.setInterval(16)
+        self._spin_timer.timeout.connect(self._advance_spin)
         self.setFixedSize(size, size)
         loader.ready.connect(self._on_ready)
+
+    # ------------------------------------------------------- animated cover
+
+    @property
+    def animated_mode(self) -> str | None:
+        return self._animated_mode
+
+    @property
+    def spin_angle(self) -> float:
+        return self._spin_angle
+
+    @property
+    def is_spinning(self) -> bool:
+        return self._spin_timer.isActive()
+
+    def _uses_animated_pattern(self) -> bool:
+        url = self._url or ""
+        return not url or url.startswith("generated-cover:")
+
+    def set_animated_mode(self, mode: str | None) -> None:
+        """Переключает обложку между обычной и анимированным диском."""
+        if mode not in (None, COVER_MODE_DISC, COVER_MODE_CASE):
+            mode = None
+        if mode == self._animated_mode:
+            self._sync_spin_timer()
+            return
+        self._animated_mode = mode
+        self._rendered = None
+        if (
+            mode is not None
+            and self._pixmap is None
+            and self._key
+            and not self._uses_animated_pattern()
+            and not self._requested
+        ):
+            self._ensure_source()
+        self._sync_spin_timer()
+        self.update()
+
+    def set_spinning(self, spinning: bool) -> None:
+        spinning = bool(spinning)
+        if spinning == self._spin_requested:
+            self._sync_spin_timer()
+            return
+        self._spin_requested = spinning
+        self._sync_spin_timer()
+
+    def _sync_spin_timer(self) -> None:
+        should = (
+            self._animated_mode is not None
+            and self._spin_requested
+            and self.isVisible()
+        )
+        if should:
+            if not self._spin_timer.isActive():
+                self._last_spin_tick = time.perf_counter()
+                self._spin_timer.start()
+        elif self._spin_timer.isActive():
+            self._spin_timer.stop()
+
+    def _advance_spin(self) -> None:
+        now = time.perf_counter()
+        dt = now - self._last_spin_tick
+        self._last_spin_tick = now
+        if dt <= 0.0:
+            return
+        dt = min(dt, 0.1)
+        self._spin_angle = (
+            self._spin_angle + SPIN_DEG_PER_SEC * dt
+        ) % 360.0
+        self.update()
+
+    def showEvent(self, event) -> None:  # noqa: N802, ANN001
+        super().showEvent(event)
+        self._sync_spin_timer()
+
+    def hideEvent(self, event) -> None:  # noqa: N802, ANN001
+        self._spin_timer.stop()
+        super().hideEvent(event)
+
+    def _paint_animated(self) -> None:
+        mode = self._animated_mode
+        if mode is None:
+            return
+        if (
+            self._pixmap is None
+            and not self._requested
+            and not self._uses_animated_pattern()
+        ):
+            self._ensure_source()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(
+            QPainter.RenderHint.SmoothPixmapTransform, True
+        )
+        overlay = animated_overlay(
+            mode,
+            min(self.width(), self.height()),
+            self.devicePixelRatioF(),
+        )
+        source = self._pixmap
+        if source is not None and source.isNull():
+            source = None
+        url = self._url or ""
+        pattern_seed: int | None = None
+        if url.startswith("generated-cover:"):
+            # У трека нет настоящей обложки: вместо текстовой
+            # заглушки рисуем вращающийся узор на диске.
+            source = None
+            pattern_seed = pattern_seed_for(url)
+        elif source is None and not url:
+            pattern_seed = pattern_seed_for(self._key or "disc")
+        paint_animated_cover(
+            painter,
+            self.width(),
+            self.height(),
+            mode,
+            self._spin_angle,
+            source,
+            overlay,
+            pattern_seed,
+        )
+        painter.end()
 
     def set_url(self, url: str, size: str = "200x200") -> None:
         key = CoverLoader.key_for(url, size) if url else ""
@@ -519,9 +659,13 @@ class CoverView(QWidget):
         self._pixmap = None
         self._rendered = None
         if key:
-            self._try_cached_rendered()
-            if self._rendered is None:
-                self._ensure_source()
+            if self._animated_mode is not None:
+                if not self._uses_animated_pattern():
+                    self._ensure_source()
+            else:
+                self._try_cached_rendered()
+                if self._rendered is None:
+                    self._ensure_source()
         self.update()
 
     def set_pixmap(self, pixmap: QPixmap | None) -> None:
@@ -537,6 +681,8 @@ class CoverView(QWidget):
     def clear(self) -> None:
         """Забывает обложку и отменяет её загрузку (для пула плиток)."""
         self._release_request()
+        self._spin_timer.stop()
+        self._spin_requested = False
         self._key = ""
         self._url = ""
         self._pixmap = None
@@ -590,16 +736,25 @@ class CoverView(QWidget):
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
         self._rendered = None
+        if self._animated_mode is not None:
+            if self._pixmap is None and not self._uses_animated_pattern():
+                self._ensure_source()
+            self.update()
+            return
         if not self._try_cached_rendered():
             self._ensure_source()
 
     def event(self, event) -> None:  # noqa: N802, ANN001
         if event.type() == QEvent.Type.Destroy:
+            self._spin_timer.stop()
             self._release_request()
             self._key = ""
         return super().event(event)
 
     def paintEvent(self, event) -> None:  # noqa: ANN001, N802
+        if self._animated_mode is not None:
+            self._paint_animated()
+            return
         if self._rendered is None and self._pixmap is not None:
             self._rendered = self._build_rendered()
             # Исходник больше не нужен: в памяти остаётся только готовая
