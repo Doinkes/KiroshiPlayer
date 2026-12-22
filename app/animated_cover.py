@@ -30,12 +30,19 @@ from PySide6.QtGui import (
 COVER_MODE_DISC = "disc"
 COVER_MODE_CASE = "case"
 SPIN_DEG_PER_SEC = 120.0
-SPIN_BOOST_DURATION = 0.45
-SPIN_BOOST_ATTACK = 0.07
-SPIN_BOOST_PEAK = 4.0
+SPIN_BOOST_DURATION = 0.8
+SPIN_BOOST_ATTACK = 0.025
+SPIN_BOOST_HOLD_END = 0.3
+SPIN_BOOST_REVOLUTIONS = 8.0
+_SPIN_BOOST_CURVE_AREA = (
+    SPIN_BOOST_ATTACK / 2.0
+    + (SPIN_BOOST_HOLD_END - SPIN_BOOST_ATTACK)
+    + (SPIN_BOOST_DURATION - SPIN_BOOST_HOLD_END) / 2.0
+)
 
 _playback_rate = 1.0
 _spin_boost_started_at: float | None = None
+_spin_boost_peak_extra = 0.0
 
 
 def set_playback_rate(rate: float) -> None:
@@ -54,40 +61,97 @@ def playback_rate() -> float:
     return _playback_rate
 
 
+def _base_spin_speed(rate: float | None = None) -> float:
+    # Влияние скорости усилено: 0.5x -> 0.25 об/мин-фактора,
+    # 1.5x -> 2.25 — диск заметнее замедляется и ускоряется.
+    value = _playback_rate if rate is None else rate
+    return SPIN_DEG_PER_SEC * value * value
+
+
 def trigger_spin_boost(now: float | None = None) -> None:
-    """Короткое ускорение диска при перемотке трека."""
-    global _spin_boost_started_at
-    _spin_boost_started_at = (
-        time.perf_counter() if now is None else float(now)
-    )
+    """Резкое ускорение диска при перемотке: ~8 оборотов за 800 мс."""
+    global _spin_boost_started_at, _spin_boost_peak_extra
+    start = time.perf_counter() if now is None else float(now)
+    target_degrees = SPIN_BOOST_REVOLUTIONS * 360.0
+    base_degrees = _base_spin_speed() * SPIN_BOOST_DURATION
+    extra_degrees = max(0.0, target_degrees - base_degrees)
+    _spin_boost_started_at = start
+    _spin_boost_peak_extra = extra_degrees / _SPIN_BOOST_CURVE_AREA
 
 
-def _spin_boost_multiplier(now: float) -> float:
-    start = _spin_boost_started_at
-    if start is None:
-        return 1.0
-    elapsed = now - start
+def _spin_boost_shape(elapsed: float) -> float:
     if elapsed <= 0.0 or elapsed >= SPIN_BOOST_DURATION:
-        return 1.0
+        return 0.0
     if elapsed < SPIN_BOOST_ATTACK:
-        u = elapsed / SPIN_BOOST_ATTACK
-        shape = 1.0 - (1.0 - u) ** 2
-    else:
-        u = (elapsed - SPIN_BOOST_ATTACK) / (
-            SPIN_BOOST_DURATION - SPIN_BOOST_ATTACK
+        return elapsed / SPIN_BOOST_ATTACK
+    if elapsed < SPIN_BOOST_HOLD_END:
+        return 1.0
+    u = (elapsed - SPIN_BOOST_HOLD_END) / (
+        SPIN_BOOST_DURATION - SPIN_BOOST_HOLD_END
+    )
+    return 0.5 * (1.0 + math.cos(math.pi * u))
+
+
+def _spin_boost_cumulative(elapsed: float) -> float:
+    """Интеграл формы ускорения от 0 до elapsed."""
+    if elapsed <= 0.0:
+        return 0.0
+    if elapsed >= SPIN_BOOST_DURATION:
+        return _SPIN_BOOST_CURVE_AREA
+    if elapsed < SPIN_BOOST_ATTACK:
+        return elapsed * elapsed / (2.0 * SPIN_BOOST_ATTACK)
+    if elapsed < SPIN_BOOST_HOLD_END:
+        return (
+            SPIN_BOOST_ATTACK / 2.0
+            + (elapsed - SPIN_BOOST_ATTACK)
         )
-        shape = 0.5 * (1.0 + math.cos(math.pi * u))
-    return 1.0 + (SPIN_BOOST_PEAK - 1.0) * shape
+    hold_area = (
+        SPIN_BOOST_ATTACK / 2.0
+        + (SPIN_BOOST_HOLD_END - SPIN_BOOST_ATTACK)
+    )
+    decay_duration = SPIN_BOOST_DURATION - SPIN_BOOST_HOLD_END
+    decay_elapsed = elapsed - SPIN_BOOST_HOLD_END
+    return (
+        hold_area
+        + 0.5 * decay_elapsed
+        + 0.5
+        * decay_duration
+        / math.pi
+        * math.sin(math.pi * decay_elapsed / decay_duration)
+    )
 
 
 def spin_speed_deg_per_sec(now: float | None = None) -> float:
     """Текущая угловая скорость диска в градусах в секунду."""
     current = time.perf_counter() if now is None else float(now)
-    return (
-        SPIN_DEG_PER_SEC
-        * _playback_rate
-        * _spin_boost_multiplier(current)
+    base = _base_spin_speed()
+    start = _spin_boost_started_at
+    if start is not None and _spin_boost_peak_extra > 0.0:
+        elapsed = current - start
+        if 0.0 < elapsed < SPIN_BOOST_DURATION:
+            return base + _spin_boost_peak_extra * _spin_boost_shape(
+                elapsed
+            )
+    return base
+
+
+def spin_degrees_between(start: float, end: float) -> float:
+    """Угол поворота диска за интервал с учётом ускорения и перемотки."""
+    if end <= start:
+        return 0.0
+    base = _base_spin_speed() * (end - start)
+    boost_start = _spin_boost_started_at
+    if boost_start is None or _spin_boost_peak_extra <= 0.0:
+        return base
+    local_start = start - boost_start
+    local_end = end - boost_start
+    if local_end <= 0.0 or local_start >= SPIN_BOOST_DURATION:
+        return base
+    before = _spin_boost_cumulative(max(0.0, local_start))
+    after = _spin_boost_cumulative(
+        min(SPIN_BOOST_DURATION, local_end)
     )
+    return base + _spin_boost_peak_extra * (after - before)
 
 SCALE = 1024.0
 
