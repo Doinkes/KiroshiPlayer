@@ -15927,7 +15927,7 @@ class MainWindow(QMainWindow):
         physical_width = int(round(screen.size().width() * ratio))
         physical_height = int(round(screen.size().height() * ratio))
         if physical_width < 1920 or physical_height < 1080:
-            return 800, 520
+            return 550, 520
         if physical_width < 2560 or physical_height < 1440:
             return 900, 620
         return 1000, 950
