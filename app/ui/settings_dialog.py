@@ -534,32 +534,6 @@ class SettingsDialog(QDialog):
                 indent=26,
             )
         )
-        if self._logged_in:
-            self.download_likes_on_start_check = self._check(
-                "Скачивать треки из «Звёзд» при запуске", content
-            )
-            start_layout.addWidget(self.download_likes_on_start_check)
-            start_layout.addWidget(
-                self._hint(
-                    "Докачивает ещё не скачанные треки из «Звёзд» "
-                    "автоматически при запуске приложения.",
-                    content,
-                    indent=26,
-                )
-            )
-            self.delete_unliked_check = self._check(
-                "Удалять треки с диска, если с них был снят лайк",
-                content,
-            )
-            start_layout.addWidget(self.delete_unliked_check)
-            start_layout.addWidget(
-                self._hint(
-                    "Удаляет файлы сразу после снятия лайка и дополнительно "
-                    "проверяет такие треки при запуске приложения.",
-                    content,
-                    indent=26,
-                )
-            )
         layout.addWidget(start_group)
 
         theme_group, theme_layout = self._group(
@@ -580,6 +554,37 @@ class SettingsDialog(QDialog):
     def _build_downloads(self) -> QWidget:
         scroll, layout = self._page()
         content = scroll.widget()
+
+        if self._logged_in:
+            auto_group, auto_layout = self._group(
+                "Автобиблиотека"
+            )
+            self.download_likes_on_start_check = self._check(
+                "Скачивать треки из «Звёзд» при запуске", content
+            )
+            auto_layout.addWidget(self.download_likes_on_start_check)
+            auto_layout.addWidget(
+                self._hint(
+                    "Докачивает ещё не скачанные треки из «Звёзд» "
+                    "автоматически при запуске приложения.",
+                    content,
+                    indent=26,
+                )
+            )
+            self.delete_unliked_check = self._check(
+                "Удалять треки с диска, если с них был снят лайк",
+                content,
+            )
+            auto_layout.addWidget(self.delete_unliked_check)
+            auto_layout.addWidget(
+                self._hint(
+                    "Удаляет файлы сразу после снятия лайка и дополнительно "
+                    "проверяет такие треки при запуске приложения.",
+                    content,
+                    indent=26,
+                )
+            )
+            layout.addWidget(auto_group)
 
         folder_group, folder_layout = self._group(
             "Папка загрузок",
