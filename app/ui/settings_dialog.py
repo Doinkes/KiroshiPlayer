@@ -479,7 +479,7 @@ class SettingsDialog(QDialog):
 
         start_group, start_layout = self._group(
             "Основные",
-            "Как ведёт себя Kiroshi Player при старте Windows и при открытии.",
+            "Запуск Kiroshi Player вместе с Windows.",
         )
         self.autostart_check = self._check(
             "Запускать Kiroshi Player при входе в Windows", content
@@ -496,12 +496,17 @@ class SettingsDialog(QDialog):
                 indent=26,
             )
         )
+        layout.addWidget(start_group)
 
+        play_group, play_layout = self._group(
+            "Воспроизведение",
+            "Поведение плеера при запуске и переключении вкладок.",
+        )
         self.autoplay_check = self._check(
             "Начинать воспроизведение при запуске приложения", content
         )
-        start_layout.addWidget(self.autoplay_check)
-        start_layout.addWidget(
+        play_layout.addWidget(self.autoplay_check)
+        play_layout.addWidget(
             self._hint(
                 "Если трек сохранён — он продолжит играть с того же места.",
                 content,
@@ -512,8 +517,8 @@ class SettingsDialog(QDialog):
         self.remember_check = self._check(
             "Запоминать трек и позицию при перезапуске", content
         )
-        start_layout.addWidget(self.remember_check)
-        start_layout.addWidget(
+        play_layout.addWidget(self.remember_check)
+        play_layout.addWidget(
             self._hint(
                 "При выключении настройки сохранённая позиция стирается.",
                 content,
@@ -524,8 +529,8 @@ class SettingsDialog(QDialog):
         self.per_tab_playback_check = self._check(
             "Индивидуальное воспроизведение на каждой вкладке", content
         )
-        start_layout.addWidget(self.per_tab_playback_check)
-        start_layout.addWidget(
+        play_layout.addWidget(self.per_tab_playback_check)
+        play_layout.addWidget(
             self._hint(
                 "При переключении вкладок плеер переключается на трек этой "
                 "вкладки. Если выключено, музыка продолжает играть, а трек "
@@ -534,7 +539,7 @@ class SettingsDialog(QDialog):
                 indent=26,
             )
         )
-        layout.addWidget(start_group)
+        layout.addWidget(play_group)
 
         theme_group, theme_layout = self._group(
             "Оформление",
