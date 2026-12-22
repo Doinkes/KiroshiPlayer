@@ -37,7 +37,9 @@ from PySide6.QtWidgets import QWidget
 from app.animated_cover import (
     COVER_MODE_CASE,
     COVER_MODE_DISC,
+    SCALE,
     animated_overlay,
+    cover_geometry,
     paint_animated_cover,
     pattern_seed_for,
     spin_degrees_between,
@@ -45,6 +47,40 @@ from app.animated_cover import (
 )
 from app.config import COVER_CACHE_DIR
 from app.workers import run_task
+
+
+def _prepare_disc_source(source: QPixmap, target_px: int) -> QPixmap:
+    """Готовит квадрат обложки под физический размер печати диска.
+
+    Сильное сужение большой картинки за один проход даёт рябь, поэтому
+    уменьшаем постепенно вдвое с гладкой фильтрацией.
+    """
+    width = source.width()
+    height = source.height()
+    side = min(width, height)
+    target = max(16, int(target_px))
+    if side <= 0 or side <= target:
+        return source
+    x = (width - side) // 2
+    y = (height - side) // 2
+    pixmap = source.copy(x, y, side, side)
+    current = side
+    while current >= target * 2:
+        current = max(target, current // 2)
+        pixmap = pixmap.scaled(
+            current,
+            current,
+            Qt.AspectRatioMode.IgnoreAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+    if current != target:
+        pixmap = pixmap.scaled(
+            target,
+            target,
+            Qt.AspectRatioMode.IgnoreAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+    return pixmap
 
 
 class CoverLoader(QObject):
@@ -517,6 +553,8 @@ class CoverView(QWidget):
         self._size = "200x200"
         self._requested = False
         self._animated_mode: str | None = None
+        self._disc_source: QPixmap | None = None
+        self._disc_source_key: tuple[int, int] | None = None
         self._spin_requested = False
         self._spin_angle = 0.0
         self._last_spin_tick = 0.0
@@ -607,6 +645,28 @@ class CoverView(QWidget):
         self._spin_timer.stop()
         super().hideEvent(event)
 
+    def _disc_source_for_size(self, source: QPixmap) -> QPixmap:
+        """Уменьшает исходник печати ровно под физический размер диска."""
+        mode = self._animated_mode
+        if mode is None:
+            return source
+        dpr = max(1.0, self.devicePixelRatioF())
+        side = max(1.0, min(float(self.width()), float(self.height())))
+        radius = cover_geometry(mode)[2]
+        target_px = max(
+            16, int(round(side * dpr * (2.0 * radius / SCALE)))
+        )
+        key = (source.cacheKey(), target_px)
+        if (
+            self._disc_source is not None
+            and self._disc_source_key == key
+        ):
+            return self._disc_source
+        prepared = _prepare_disc_source(source, target_px)
+        self._disc_source = prepared
+        self._disc_source_key = key
+        return prepared
+
     def _motion_blur_strength(self) -> float:
         # Смаз относится только к реально вращающемуся диску: наведение
         # на соседние неподвижные обложки не должно его включать.
@@ -646,6 +706,8 @@ class CoverView(QWidget):
             pattern_seed = pattern_seed_for(url)
         elif source is None and not url:
             pattern_seed = pattern_seed_for(self._key or "disc")
+        if source is not None:
+            source = self._disc_source_for_size(source)
         paint_animated_cover(
             painter,
             self.width(),
@@ -669,6 +731,8 @@ class CoverView(QWidget):
         self._size = size
         self._pixmap = None
         self._rendered = None
+        self._disc_source = None
+        self._disc_source_key = None
         if key:
             if self._animated_mode is not None:
                 if not self._uses_animated_pattern():
@@ -685,6 +749,8 @@ class CoverView(QWidget):
         self._url = ""
         self._pixmap = pixmap
         self._rendered = None
+        self._disc_source = None
+        self._disc_source_key = None
         self.update()
         if pixmap is not None and not pixmap.isNull():
             self.pixmapChanged.emit(pixmap)
@@ -698,6 +764,8 @@ class CoverView(QWidget):
         self._url = ""
         self._pixmap = None
         self._rendered = None
+        self._disc_source = None
+        self._disc_source_key = None
         self.update()
 
     def _release_request(self) -> None:
