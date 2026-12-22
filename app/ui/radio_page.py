@@ -2762,6 +2762,8 @@ class RadioPage(QWidget):
             self.set_liked(liked)
             if cover is not None and not cover.isNull():
                 self.cover.set_pixmap(cover)
+            if not self._loading:
+                self._enable_controls(True)
             return
         self._track = track
         self._track_id = track_id
@@ -2805,7 +2807,9 @@ class RadioPage(QWidget):
         self, track: Track | None, liked: bool
     ) -> None:
         """Обновляет данные текущего трека без сброса позиции/обложки."""
-        if track is None:
+        if track is None or self._track is None or self._track_id is None:
+            # Плеер уже очищен — не «воскрешаем» его одним лишь id трека,
+            # иначе следующие set_track/restore примут трек за уже показанный.
             return
         self._track = track
         self._track_id = int(track.id)
