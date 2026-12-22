@@ -3784,8 +3784,8 @@ class RadioPage(QWidget):
     def set_disk_tracks_visible(self, visible: bool) -> None:
         """Плеер в «Проводнике» нужен для списка треков или звучащего трека."""
         self._disk_tracks_visible = bool(visible)
-        if not self.disk_overlay.isVisible():
-            return
+        # Состояние нужно обновлять и пока окно скрыто на старте,
+        # иначе плеер не появится при первом показе окна.
         self._set_player_visible(self._disk_player_visible())
         self._layout_disk_overlay()
         self._raise_download_indicator()
@@ -3793,8 +3793,6 @@ class RadioPage(QWidget):
     def set_disk_track_active(self, active: bool) -> None:
         """Есть ли выбранный локальный трек (играет или на паузе)."""
         self._disk_track_active = bool(active)
-        if not self.disk_overlay.isVisible():
-            return
         self._set_player_visible(self._disk_player_visible())
         self._layout_disk_overlay()
         self._raise_download_indicator()
