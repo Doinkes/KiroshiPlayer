@@ -37,10 +37,10 @@ from PySide6.QtWidgets import QWidget
 from app.animated_cover import (
     COVER_MODE_CASE,
     COVER_MODE_DISC,
-    SPIN_DEG_PER_SEC,
     animated_overlay,
     paint_animated_cover,
     pattern_seed_for,
+    spin_speed_deg_per_sec,
 )
 from app.config import COVER_CACHE_DIR
 from app.workers import run_task
@@ -586,14 +586,18 @@ class CoverView(QWidget):
 
     def _advance_spin(self) -> None:
         now = time.perf_counter()
-        dt = now - self._last_spin_tick
+        started = self._last_spin_tick
+        dt = now - started
         self._last_spin_tick = now
         if dt <= 0.0:
             return
         dt = min(dt, 0.1)
-        self._spin_angle = (
-            self._spin_angle + SPIN_DEG_PER_SEC * dt
-        ) % 360.0
+        # Интегрируем скорость на интервале кадра: при перемотке диск
+        # быстро ускоряется и плавно возвращается к скорости трека.
+        speed = 0.5 * (
+            spin_speed_deg_per_sec(started) + spin_speed_deg_per_sec(now)
+        )
+        self._spin_angle = (self._spin_angle + speed * dt) % 360.0
         self.update()
 
     def showEvent(self, event) -> None:  # noqa: N802, ANN001

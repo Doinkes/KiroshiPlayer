@@ -59,6 +59,7 @@ from PySide6.QtWidgets import (
 )
 
 from app import autostart
+from app.animated_cover import set_playback_rate, trigger_spin_boost
 from app.bookmarks import empty_string_bookmarks
 from app.config import (
     APP_NAME,
@@ -15301,7 +15302,12 @@ class MainPage(QWidget):
         self._seeking = False
         self._seek_requested(self.seek.value())
 
+    def _notify_seek_spin_boost(self) -> None:
+        if getattr(self.player, "is_playing", False):
+            trigger_spin_boost()
+
     def _seek_requested(self, value: int) -> None:
+        self._notify_seek_spin_boost()
         position = max(0, int(value))
         track = self._current
         if (
@@ -15595,6 +15601,7 @@ class MainPage(QWidget):
     def _apply_rate(self, rate: float) -> None:
         self.player.set_rate(rate)
         self.radio_page.set_speed(rate)
+        set_playback_rate(rate)
 
     def _save_volume(self) -> None:
         self.settings.volume = self.volume_slider.value()

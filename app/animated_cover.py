@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 import random
+import time
 import zlib
 from collections import OrderedDict
 
@@ -29,6 +30,64 @@ from PySide6.QtGui import (
 COVER_MODE_DISC = "disc"
 COVER_MODE_CASE = "case"
 SPIN_DEG_PER_SEC = 120.0
+SPIN_BOOST_DURATION = 0.45
+SPIN_BOOST_ATTACK = 0.07
+SPIN_BOOST_PEAK = 4.0
+
+_playback_rate = 1.0
+_spin_boost_started_at: float | None = None
+
+
+def set_playback_rate(rate: float) -> None:
+    """Скорость вращения диска следует за скоростью воспроизведения."""
+    global _playback_rate
+    try:
+        value = float(rate)
+    except (TypeError, ValueError):
+        return
+    if not math.isfinite(value):
+        return
+    _playback_rate = max(0.25, min(4.0, value))
+
+
+def playback_rate() -> float:
+    return _playback_rate
+
+
+def trigger_spin_boost(now: float | None = None) -> None:
+    """Короткое ускорение диска при перемотке трека."""
+    global _spin_boost_started_at
+    _spin_boost_started_at = (
+        time.perf_counter() if now is None else float(now)
+    )
+
+
+def _spin_boost_multiplier(now: float) -> float:
+    start = _spin_boost_started_at
+    if start is None:
+        return 1.0
+    elapsed = now - start
+    if elapsed <= 0.0 or elapsed >= SPIN_BOOST_DURATION:
+        return 1.0
+    if elapsed < SPIN_BOOST_ATTACK:
+        u = elapsed / SPIN_BOOST_ATTACK
+        shape = 1.0 - (1.0 - u) ** 2
+    else:
+        u = (elapsed - SPIN_BOOST_ATTACK) / (
+            SPIN_BOOST_DURATION - SPIN_BOOST_ATTACK
+        )
+        shape = 0.5 * (1.0 + math.cos(math.pi * u))
+    return 1.0 + (SPIN_BOOST_PEAK - 1.0) * shape
+
+
+def spin_speed_deg_per_sec(now: float | None = None) -> float:
+    """Текущая угловая скорость диска в градусах в секунду."""
+    current = time.perf_counter() if now is None else float(now)
+    return (
+        SPIN_DEG_PER_SEC
+        * _playback_rate
+        * _spin_boost_multiplier(current)
+    )
 
 SCALE = 1024.0
 
