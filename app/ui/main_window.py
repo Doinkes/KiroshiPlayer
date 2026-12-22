@@ -2660,6 +2660,7 @@ class TrackPage(QWidget):
         }
         self._bookmark_icons_albums = set(self._bookmarked_albums)
         self._bookmark_icons_artists = set(self._bookmarked_artists)
+        was_bookmarks_only = self._bookmarks_only
         if only is not None:
             self._bookmarks_only = bool(only)
         self.list.set_bookmarked_ids(self._bookmarked_tracks)
@@ -2672,7 +2673,10 @@ class TrackPage(QWidget):
         self.bookmarks_view.set_bookmarked_artists(
             self._bookmark_icons_artists
         )
-        self.render()
+        # Вне фильтра закладок состав плиток не меняется — достаточно
+        # обновить значки на месте, без полной перерисовки раздела.
+        if self._bookmarks_only or was_bookmarks_only:
+            self.render()
 
     def apply_bookmark(
         self,

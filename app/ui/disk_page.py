@@ -1861,6 +1861,8 @@ class DiskPage(QWidget):
         self._pending_bookmark_tracks: set[str] = set()
         self._pending_bookmark_albums: set[str] = set()
         self._pending_bookmark_artists: set[str] = set()
+        self._dirty_bookmark_pages: set[int] = set()
+        self._bookmark_ui_signature: tuple | None = None
         self._tracks_view_visible = False
         self._nav_restored = False
         self._scanning = False
@@ -1888,6 +1890,9 @@ class DiskPage(QWidget):
         self._folder_index: dict[Path, list[DiskTrack]] = {}
         self._direct_index: dict[Path, list[DiskTrack]] = {}
         self._children_index: dict[Path, set[Path]] = {}
+        self._track_key_by_id: dict[int, str] = {}
+        self._album_key_by_id: dict[int, str] = {}
+        self._track_ids_by_key: dict[str, list[int]] = {}
         self._folder_cover_urls: dict[
             tuple[Path, tuple[str, ...]], str
         ] = {}
@@ -3052,6 +3057,9 @@ class DiskPage(QWidget):
         *,
         root: bool,
     ) -> None:
+        if id(page) in self._dirty_bookmark_pages:
+            self._sync_grid_page_bookmarks(page)
+            self._dirty_bookmark_pages.discard(id(page))
         self.content_stack.show()
         self.content_stack.setCurrentWidget(page)
         self.stack.setCurrentWidget(self.content_page)
@@ -3725,6 +3733,15 @@ class DiskPage(QWidget):
         self._folder_index = {}
         self._direct_index = {}
         self._children_index = {}
+        self._track_key_by_id = {}
+        self._album_key_by_id = {}
+        self._track_ids_by_key = {}
+        for track in self._tracks:
+            track_id = int(track.id)
+            key = _track_key(track)
+            self._track_key_by_id[track_id] = key
+            self._album_key_by_id[track_id] = _album_key(track)
+            self._track_ids_by_key.setdefault(key, []).append(track_id)
         root = self._settings.disk_music_dir
         for track in self._tracks:
             folder = track.folder
@@ -4628,39 +4645,101 @@ class DiskPage(QWidget):
         artists_set: set[str],
     ) -> bool:
         if entry.kind == "track" and entry.track is not None:
-            return _track_key(entry.track) in tracks_set
+            track_id = int(entry.track.id)
+            key = self._track_key_by_id.get(track_id)
+            if key is None:
+                key = _track_key(entry.track)
+            return key in tracks_set
         if entry.kind == "album" and entry.group is not None:
-            return entry.group.key in albums_set or any(
-                _track_key(track) in tracks_set
-                for track in entry.group.tracks
-            )
+            if entry.group.key in albums_set:
+                return True
+            for track in entry.group.tracks:
+                track_id = int(track.id)
+                key = self._track_key_by_id.get(track_id)
+                if key is None:
+                    key = _track_key(track)
+                if key in tracks_set:
+                    return True
+            return False
         if entry.kind == "artist" and entry.group is not None:
-            return entry.group.key in artists_set or any(
-                _track_key(track) in tracks_set
-                or _album_key(track) in albums_set
-                for track in entry.group.tracks
-            )
+            if entry.group.key in artists_set:
+                return True
+            for track in entry.group.tracks:
+                track_id = int(track.id)
+                key = self._track_key_by_id.get(track_id)
+                if key is None:
+                    key = _track_key(track)
+                if key in tracks_set:
+                    return True
+                album_key = self._album_key_by_id.get(track_id)
+                if album_key is None:
+                    album_key = _album_key(track)
+                if album_key in albums_set:
+                    return True
+            return False
         if entry.kind in {"folder", "folder_tracks"}:
             return entry.key in albums_set
         return False
 
+    def _sync_grid_page_bookmarks(
+        self,
+        page: DiskViewPage,
+        bookmark_sets: tuple[set[str], set[str], set[str]] | None = None,
+    ) -> None:
+        entries = page.grid.entries
+        if not entries:
+            return
+        tracks_set, albums_set, artists_set = (
+            bookmark_sets
+            if bookmark_sets is not None
+            else self._bookmark_icon_sets()
+        )
+        flags = [
+            self._entry_bookmarked(
+                entry, tracks_set, albums_set, artists_set
+            )
+            for entry in entries
+        ]
+        page.grid.sync_bookmarks(flags)
+
     def _refresh_bookmarks_ui(self) -> None:
         tracks_set, albums_set, artists_set = self._bookmark_icon_sets()
-        self.list_widget.set_bookmarked_ids(
-            {
+        signature = (
+            frozenset(tracks_set),
+            frozenset(albums_set),
+            frozenset(artists_set),
+        )
+        if signature == self._bookmark_ui_signature:
+            return
+        self._bookmark_ui_signature = signature
+        if self._track_ids_by_key:
+            track_ids: set[int] = set()
+            for key in tracks_set:
+                ids = self._track_ids_by_key.get(key)
+                if ids:
+                    track_ids.update(ids)
+        else:
+            track_ids = {
                 int(track.id)
                 for track in self._tracks
                 if _track_key(track) in tracks_set
             }
+        self.list_widget.set_bookmarked_ids(track_ids)
+        # Синхронизируем только видимую страницу. Скрытые (закэшированные)
+        # страницы помечаем и обновляем при показе, чтобы клик по закладке
+        # не перебирал тысячи плиток и не подвешивал анимацию диска.
+        active = (
+            self.content_stack.currentWidget()
+            if self.stack.currentWidget() is self.content_page
+            else None
         )
+        bookmark_sets = (tracks_set, albums_set, artists_set)
         for page in self._grid_pages():
-            flags = [
-                self._entry_bookmarked(
-                    entry, tracks_set, albums_set, artists_set
-                )
-                for entry in page.grid.entries
-            ]
-            page.grid.sync_bookmarks(flags)
+            if page is active:
+                self._sync_grid_page_bookmarks(page, bookmark_sets)
+                self._dirty_bookmark_pages.discard(id(page))
+            elif page.grid.count():
+                self._dirty_bookmark_pages.add(id(page))
         for view in (self.bookmarks_view, self.search_view):
             if not view.isVisible():
                 continue
@@ -4752,6 +4831,11 @@ class DiskPage(QWidget):
         self._folder_index.clear()
         self._direct_index.clear()
         self._children_index.clear()
+        self._track_key_by_id.clear()
+        self._album_key_by_id.clear()
+        self._track_ids_by_key.clear()
+        self._dirty_bookmark_pages.clear()
+        self._bookmark_ui_signature = None
         self._folder_cover_urls.clear()
         self.list_widget.set_tracks([], lambda _track_id: False)
         for page in self._grid_pages():
