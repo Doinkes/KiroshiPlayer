@@ -15927,9 +15927,9 @@ class MainWindow(QMainWindow):
         physical_width = int(round(screen.size().width() * ratio))
         physical_height = int(round(screen.size().height() * ratio))
         if physical_width < 1920 or physical_height < 1080:
-            return 1000, 520
+            return 800, 520
         if physical_width < 2560 or physical_height < 1440:
-            return 1000, 660
+            return 900, 620
         return 1000, 950
 
     def __init__(
@@ -15947,7 +15947,7 @@ class MainWindow(QMainWindow):
         self.player.set_output_device(settings.audio_device)
 
         self.setWindowTitle(APP_NAME)
-        self.setMinimumSize(1000, 520)
+        self.setMinimumSize(550, 520)
         start_width, start_height = self._startup_window_size()
         self.resize(start_width, start_height)
         self.setWindowIcon(self._build_icon())
@@ -16018,7 +16018,7 @@ class MainWindow(QMainWindow):
                     QLayout.SizeConstraint.SetNoConstraint
                 )
             widget.setMinimumSize(0, 0)
-        self.setMinimumSize(1000, 520)
+        self.setMinimumSize(550, 520)
 
         self.auth_page.loginRequested.connect(self._begin_login)
         self.main_page.loginRequested.connect(self._begin_login)
