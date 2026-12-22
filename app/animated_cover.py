@@ -30,18 +30,16 @@ from PySide6.QtGui import (
 COVER_MODE_DISC = "disc"
 COVER_MODE_CASE = "case"
 SPIN_DEG_PER_SEC = 120.0
-SPIN_BOOST_MAIN_DURATION = 0.08
-SPIN_BOOST_TAIL_DURATION = 3.0
-SPIN_BOOST_DURATION = SPIN_BOOST_MAIN_DURATION + SPIN_BOOST_TAIL_DURATION
-SPIN_BOOST_ATTACK = 0.015
-SPIN_BOOST_HOLD_END = SPIN_BOOST_MAIN_DURATION
-SPIN_BOOST_REVOLUTIONS = 0.8
+SPIN_BOOST_DURATION = 1.6
+SPIN_BOOST_ATTACK = 0.08
+SPIN_BOOST_DECAY_POWER = 3.0
+SPIN_BOOST_REVOLUTIONS = 2.5
 MOTION_BLUR_TRAIL_DEG = 34.0
 MOTION_BLUR_SAMPLES = 12
 _SPIN_BOOST_CURVE_AREA = (
-    SPIN_BOOST_ATTACK / 2.0
-    + (SPIN_BOOST_HOLD_END - SPIN_BOOST_ATTACK)
-    + (SPIN_BOOST_DURATION - SPIN_BOOST_HOLD_END) / 2.0
+    2.0 * SPIN_BOOST_ATTACK / 3.0
+    + (SPIN_BOOST_DURATION - SPIN_BOOST_ATTACK)
+    / (SPIN_BOOST_DECAY_POWER + 1.0)
 )
 
 _playback_rate = 1.0
@@ -73,28 +71,28 @@ def _base_spin_speed(rate: float | None = None) -> float:
 
 
 def trigger_spin_boost(now: float | None = None) -> None:
-    """Резкое ускорение при перемотке: 0.8 оборота за 80 мс + спад 3 с."""
+    """Быстрая раскрутка при перемотке и плавное затухание за 1.6 с."""
     global _spin_boost_started_at, _spin_boost_peak_extra
     start = time.perf_counter() if now is None else float(now)
     target_degrees = SPIN_BOOST_REVOLUTIONS * 360.0
-    base_degrees = _base_spin_speed() * SPIN_BOOST_MAIN_DURATION
+    base_degrees = _base_spin_speed() * SPIN_BOOST_DURATION
     extra_degrees = max(0.0, target_degrees - base_degrees)
-    main_area = _spin_boost_cumulative(SPIN_BOOST_MAIN_DURATION)
     _spin_boost_started_at = start
-    _spin_boost_peak_extra = extra_degrees / max(main_area, 1e-6)
+    _spin_boost_peak_extra = extra_degrees / max(
+        _SPIN_BOOST_CURVE_AREA, 1e-6
+    )
 
 
 def _spin_boost_shape(elapsed: float) -> float:
     if elapsed <= 0.0 or elapsed >= SPIN_BOOST_DURATION:
         return 0.0
     if elapsed < SPIN_BOOST_ATTACK:
-        return elapsed / SPIN_BOOST_ATTACK
-    if elapsed < SPIN_BOOST_HOLD_END:
-        return 1.0
-    u = (elapsed - SPIN_BOOST_HOLD_END) / (
-        SPIN_BOOST_DURATION - SPIN_BOOST_HOLD_END
+        u = elapsed / SPIN_BOOST_ATTACK
+        return 1.0 - (1.0 - u) ** 2
+    u = (elapsed - SPIN_BOOST_ATTACK) / (
+        SPIN_BOOST_DURATION - SPIN_BOOST_ATTACK
     )
-    return 0.5 * (1.0 + math.cos(math.pi * u))
+    return max(0.0, 1.0 - u) ** SPIN_BOOST_DECAY_POWER
 
 
 def _spin_boost_cumulative(elapsed: float) -> float:
@@ -103,26 +101,17 @@ def _spin_boost_cumulative(elapsed: float) -> float:
         return 0.0
     if elapsed >= SPIN_BOOST_DURATION:
         return _SPIN_BOOST_CURVE_AREA
-    if elapsed < SPIN_BOOST_ATTACK:
-        return elapsed * elapsed / (2.0 * SPIN_BOOST_ATTACK)
-    if elapsed < SPIN_BOOST_HOLD_END:
-        return (
-            SPIN_BOOST_ATTACK / 2.0
-            + (elapsed - SPIN_BOOST_ATTACK)
+    attack = SPIN_BOOST_ATTACK
+    if elapsed < attack:
+        return elapsed * elapsed / attack - elapsed**3 / (
+            3.0 * attack * attack
         )
-    hold_area = (
-        SPIN_BOOST_ATTACK / 2.0
-        + (SPIN_BOOST_HOLD_END - SPIN_BOOST_ATTACK)
-    )
-    decay_duration = SPIN_BOOST_DURATION - SPIN_BOOST_HOLD_END
-    decay_elapsed = elapsed - SPIN_BOOST_HOLD_END
-    return (
-        hold_area
-        + 0.5 * decay_elapsed
-        + 0.5
-        * decay_duration
-        / math.pi
-        * math.sin(math.pi * decay_elapsed / decay_duration)
+    attack_area = 2.0 * attack / 3.0
+    decay_duration = SPIN_BOOST_DURATION - attack
+    u = (elapsed - attack) / decay_duration
+    power = SPIN_BOOST_DECAY_POWER
+    return attack_area + decay_duration / (power + 1.0) * (
+        1.0 - max(0.0, 1.0 - u) ** (power + 1.0)
     )
 
 
