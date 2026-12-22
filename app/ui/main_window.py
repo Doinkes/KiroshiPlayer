@@ -15947,7 +15947,7 @@ class MainWindow(QMainWindow):
         self.player.set_output_device(settings.audio_device)
 
         self.setWindowTitle(APP_NAME)
-        self.setMinimumSize(550, 520)
+        self.setMinimumSize(1000, 520)
         start_width, start_height = self._startup_window_size()
         self.resize(start_width, start_height)
         self.setWindowIcon(self._build_icon())
@@ -16018,7 +16018,7 @@ class MainWindow(QMainWindow):
                     QLayout.SizeConstraint.SetNoConstraint
                 )
             widget.setMinimumSize(0, 0)
-        self.setMinimumSize(550, 520)
+        self.setMinimumSize(1000, 520)
 
         self.auth_page.loginRequested.connect(self._begin_login)
         self.main_page.loginRequested.connect(self._begin_login)
