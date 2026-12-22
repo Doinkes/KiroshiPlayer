@@ -47,6 +47,7 @@ VIEW_SETTING_KEYS = frozenset(
         "search_tile_size",
         "search_tiles_in_groups",
         "search_animated_covers",
+        "orbit_animated_covers",
         "albums_tile_size",
         "disk_view",
         "disk_animated_covers",
@@ -128,6 +129,7 @@ class Settings:
         "search_tile_size": 220,
         "search_tiles_in_groups": False,
         "search_animated_covers": False,
+        "orbit_animated_covers": True,
         "albums_tile_size": 220,
         "likes_bookmarks_only": False,
         "bookmarks": empty_bookmarks(),
@@ -822,6 +824,14 @@ class Settings:
     @search_animated_covers.setter
     def search_animated_covers(self, value: bool) -> None:
         self.set("search_animated_covers", bool(value))
+
+    @property
+    def orbit_animated_covers(self) -> bool:
+        return bool(self._data.get("orbit_animated_covers", True))
+
+    @orbit_animated_covers.setter
+    def orbit_animated_covers(self, value: bool) -> None:
+        self.set("orbit_animated_covers", bool(value))
 
     @property
     def albums_tile_size(self) -> int:

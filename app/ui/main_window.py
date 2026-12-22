@@ -5135,6 +5135,9 @@ class MainPage(QWidget):
         self.radio_page.set_search_animated_covers(
             self.settings.search_animated_covers
         )
+        self.radio_page.set_orbit_animated_covers(
+            self.settings.orbit_animated_covers
+        )
         self.likes_page = TrackPage(self.loader)
         self.likes_page.viewChanged.connect(self._on_likes_view_changed)
         self.likes_page.animatedCoversChanged.connect(
@@ -5387,6 +5390,9 @@ class MainPage(QWidget):
         )
         self.radio_page.searchAnimatedCoversChanged.connect(
             self._on_search_animated_covers_changed
+        )
+        self.radio_page.orbitAnimatedCoversChanged.connect(
+            self._on_orbit_animated_covers_changed
         )
         self.radio_page.timerToggleRequested.connect(self._toggle_timer_panel)
         self.radio_page.timerStartRequested.connect(self._start_timer)
@@ -7786,6 +7792,9 @@ class MainPage(QWidget):
 
     def _on_search_animated_covers_changed(self, active: bool) -> None:
         self.settings.search_animated_covers = bool(active)
+
+    def _on_orbit_animated_covers_changed(self, active: bool) -> None:
+        self.settings.orbit_animated_covers = bool(active)
 
     def _on_bookmarks_filter_changed(self, only: bool) -> None:
         self.settings.likes_bookmarks_only = bool(only)
@@ -14101,6 +14110,9 @@ class MainPage(QWidget):
         )
         self.radio_page.set_search_animated_covers(
             self.settings.search_animated_covers
+        )
+        self.radio_page.set_orbit_animated_covers(
+            self.settings.orbit_animated_covers
         )
         self.likes_page.set_bookmarks_only(
             self.settings.likes_bookmarks_only

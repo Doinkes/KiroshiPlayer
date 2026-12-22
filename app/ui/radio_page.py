@@ -1115,6 +1115,7 @@ class RadioPage(QWidget):
     searchTilesChanged = Signal(bool)
     searchTileSizeChanged = Signal(int)
     searchAnimatedCoversChanged = Signal(bool)
+    orbitAnimatedCoversChanged = Signal(bool)
     localFolderOrbitRequested = Signal(bool)
     localBookmarkRequested = Signal()
     seedWaveRequested = Signal()
@@ -1179,6 +1180,8 @@ class RadioPage(QWidget):
         self._resize_repaint_pending = False
         self._search_tile_target = TILE_TARGET
         self._search_animated_covers = False
+        self._orbit_animated_covers = False
+        self._cover_menu_open = False
         self._position = 0
         self._duration = 0
         self._show_remaining = False
@@ -1573,6 +1576,21 @@ class RadioPage(QWidget):
         holder_layout.addWidget(self.cover)
         holder_layout.addStretch(1)
         self.cover_holder.setFixedSize(380, 380)
+        self.cover_menu_button = RoundButton(
+            "more",
+            36,
+            "Ещё",
+            style="cover_menu",
+            parent=self.cover_holder,
+        )
+        self.cover_menu_button.clicked.connect(self._show_cover_menu)
+        self.cover_menu_button.hide()
+        self._cover_menu_timer = QTimer(self)
+        self._cover_menu_timer.setInterval(50)
+        self._cover_menu_timer.timeout.connect(
+            self._sync_cover_menu_button
+        )
+        self._cover_menu_timer.start()
         cover_row.addWidget(self.cover_holder)
         cover_row.addStretch(1)
         layout.addLayout(cover_row)
@@ -2764,6 +2782,7 @@ class RadioPage(QWidget):
                 self.cover.set_pixmap(cover)
             if not self._loading:
                 self._enable_controls(True)
+            self._sync_orbit_cover_spin()
             return
         self._track = track
         self._track_id = track_id
@@ -2798,6 +2817,7 @@ class RadioPage(QWidget):
         self._update_elide()
         self.set_liked(liked)
         self._enable_controls(True)
+        self._sync_orbit_cover_spin()
         self.play_button.set_mode("pause" if self._playing else "play")
         # Заголовок, обложка и фон меняются одним кадром, без полос
         # старого эмбиента вокруг текста и кнопок.
@@ -2952,6 +2972,7 @@ class RadioPage(QWidget):
         self._playing = playing
         if not self._loading:
             self.play_button.set_mode("pause" if playing else "play")
+        self._sync_orbit_cover_spin()
         if self.disk_overlay.isVisible():
             self._set_player_visible(self._disk_player_visible())
             self._layout_disk_overlay()
@@ -3293,6 +3314,8 @@ class RadioPage(QWidget):
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
         self._nav_hover_timer.start()
+        if hasattr(self, "_cover_menu_timer"):
+            self._cover_menu_timer.start()
         self._schedule_resize_repaint()
         QTimer.singleShot(0, self._layout_nav)
 
@@ -3991,6 +4014,37 @@ class RadioPage(QWidget):
 
     def _toggle_search_animated_covers(self, checked: bool) -> None:
         self.set_search_animated_covers(checked, notify=True)
+
+    @property
+    def orbit_animated_covers(self) -> bool:
+        return self._orbit_animated_covers
+
+    def set_orbit_animated_covers(
+        self, active: bool, notify: bool = False
+    ) -> None:
+        active = bool(active)
+        changed = active != self._orbit_animated_covers
+        self._orbit_animated_covers = active
+        self.cover.set_animated_mode("disc" if active else None)
+        self._sync_orbit_cover_spin()
+        if changed:
+            self._cover_shadow_pix = None
+            self.cover.update()
+            self.update()
+            if notify:
+                self.orbitAnimatedCoversChanged.emit(active)
+
+    def _toggle_orbit_animated_covers(self, checked: bool) -> None:
+        self.set_orbit_animated_covers(checked, notify=True)
+
+    def _sync_orbit_cover_spin(self) -> None:
+        self.cover.set_spinning(
+            bool(
+                self._orbit_animated_covers
+                and self._playing
+                and self._track is not None
+            )
+        )
 
     def set_search_tile_target(self, value: int) -> None:
         value = max(TILE_MIN, min(TILE_MAX, int(value)))
@@ -4779,6 +4833,10 @@ class RadioPage(QWidget):
     def hideEvent(self, event) -> None:  # noqa: N802, ANN001
         self._nav_hover_timer.stop()
         self._nav_cursor_timer.stop()
+        if hasattr(self, "_cover_menu_timer"):
+            self._cover_menu_timer.stop()
+        if hasattr(self, "cover_menu_button"):
+            self.cover_menu_button.hide()
         self._pending_cursor_pill = None
         self._pending_cursor_geom = None
         self._set_nav_hover_locked(False)
@@ -4879,6 +4937,8 @@ class RadioPage(QWidget):
         self.tab_disk.set_active(mode == "disk")
         if mode != "wave":
             self.slow_hint.hide()
+            if hasattr(self, "cover_menu_button"):
+                self.cover_menu_button.hide()
         elif self._buffering and self._slow_hint_ready:
             self._show_slow_hint()
         self._layout_nav()
@@ -5069,6 +5129,103 @@ class RadioPage(QWidget):
         if self._cover_shadow_side != side:
             self._cover_shadow_side = side
             self._cover_shadow_pix = None
+        self._place_cover_menu_button()
+
+    def _place_cover_menu_button(self) -> None:
+        button = getattr(self, "cover_menu_button", None)
+        if button is not None:
+            button.move(8, 8)
+
+    def _orbit_cover_menu_allowed(self) -> bool:
+        if (
+            self._active_tab != "wave"
+            or self._track is None
+            or not self.isVisible()
+            or not self.cover.isVisible()
+        ):
+            return False
+        for overlay in (
+            self.search_overlay,
+            self.likes_overlay,
+            self.disk_overlay,
+            self.album_overlay,
+            self.albums_overlay,
+        ):
+            if overlay.isVisible():
+                return False
+        return True
+
+    def _should_show_cover_menu_button(self) -> bool:
+        if not self._orbit_cover_menu_allowed():
+            return False
+        if (
+            QApplication.applicationState()
+            != Qt.ApplicationState.ApplicationActive
+        ):
+            return False
+        pos = QCursor.pos()
+        if self.cover.rect().contains(self.cover.mapFromGlobal(pos)):
+            return True
+        button = self.cover_menu_button
+        return bool(
+            button.isVisible()
+            and button.rect().contains(button.mapFromGlobal(pos))
+        )
+
+    def _sync_cover_menu_button(self) -> None:
+        button = getattr(self, "cover_menu_button", None)
+        if button is None:
+            return
+        if self._cover_menu_open:
+            if not button.isVisible():
+                self._place_cover_menu_button()
+                button.show()
+                button.raise_()
+            return
+        if self._should_show_cover_menu_button():
+            if not button.isVisible():
+                self._place_cover_menu_button()
+                button.show()
+            button.raise_()
+        elif button.isVisible():
+            button.hide()
+
+    def _build_cover_menu(self) -> QMenu:
+        menu = self._make_menu()
+        animated = menu.addAction("Анимированная обложка")
+        animated.setCheckable(True)
+        animated.setChecked(self._orbit_animated_covers)
+        animated.triggered.connect(self._toggle_orbit_animated_covers)
+        return menu
+
+    def _show_cover_menu(self) -> None:
+        if self._track is None:
+            return
+        self._cover_menu_open = True
+        try:
+            menu = self._build_cover_menu()
+            hint = menu.sizeHint()
+            button = self.cover_menu_button
+            anchor = button.mapToGlobal(QPoint(0, button.height() + 4))
+            bounds = self._window_global_bounds()
+            x = max(
+                bounds.left(),
+                min(
+                    bounds.left() + bounds.width() - hint.width(),
+                    anchor.x(),
+                ),
+            )
+            y = max(
+                bounds.top(),
+                min(
+                    bounds.top() + bounds.height() - hint.height(),
+                    anchor.y(),
+                ),
+            )
+            menu.exec(QPoint(x, y))
+        finally:
+            self._cover_menu_open = False
+            self._sync_cover_menu_button()
 
     def _build_cover_shadow(self, side: int) -> QPixmap:
         pad = self._cover_shadow_pad
@@ -5268,6 +5425,8 @@ class RadioPage(QWidget):
             panel.show_idle()
         self._place_timer_panel()
         self.cover.hide()
+        if hasattr(self, "cover_menu_button"):
+            self.cover_menu_button.hide()
         panel.show()
         self._place_timer_panel()
         panel.raise_()
@@ -5394,7 +5553,7 @@ class RadioPage(QWidget):
         glow.setColorAt(1.0, QColor(243, 243, 247, 0) if light else QColor(8, 8, 11, 0))
         painter.fillRect(self.rect(), glow)
 
-        if not self.timer_panel.isVisible():
+        if not self.timer_panel.isVisible() and not self._orbit_animated_covers:
             if self._cover_shadow_pix is None:
                 self._cover_shadow_pix = self._build_cover_shadow(
                     self.cover.width()
