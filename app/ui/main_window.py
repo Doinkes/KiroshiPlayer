@@ -7227,9 +7227,11 @@ class MainPage(QWidget):
         self.radio_page.set_duration(duration)
         self.radio_page.set_position(position)
         self.radio_page.set_playing(False)
+        self.radio_page.set_echo_playback(int(track.id), False)
         for page in (
             self.radio_page.echo_tracks,
             self.radio_page.echo_playlist_tracks,
+            self.radio_page.echo_playlist_tiles,
         ):
             page.set_play_state(False)
             page.set_playing(int(track.id))
