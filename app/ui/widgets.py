@@ -2128,34 +2128,23 @@ class RowActionButton(QToolButton):
             path.lineTo(12.0, 15.4)
             path.lineTo(5.5, 20.5)
             path.closeSubpath()
-            if self._cover:
-                if self._on:
-                    painter.fillPath(path, QColor("#FFFFFF"))
-                else:
-                    painter.setBrush(Qt.BrushStyle.NoBrush)
-                    painter.setPen(
-                        QPen(
-                            QColor("#FFFFFF"),
-                            2.0,
-                            Qt.PenStyle.SolidLine,
-                            Qt.PenCapStyle.RoundCap,
-                            Qt.PenJoinStyle.RoundJoin,
-                        )
-                    )
-                    painter.drawPath(path)
-            elif self._on:
-                painter.fillPath(path, color)
+            pen_width = 2.0 if self._cover else 2.2
+            pen = QPen(
+                color,
+                pen_width,
+                Qt.PenStyle.SolidLine,
+                Qt.PenCapStyle.RoundCap,
+                Qt.PenJoinStyle.RoundJoin,
+            )
+            if self._on:
+                # Заливка с той же обводкой, что и у контура: активная
+                # закладка не должна выглядеть меньше неактивной.
+                painter.setBrush(color)
+                painter.setPen(pen)
+                painter.drawPath(path)
             else:
                 painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.setPen(
-                    QPen(
-                        color,
-                        2.2,
-                        Qt.PenStyle.SolidLine,
-                        Qt.PenCapStyle.RoundCap,
-                        Qt.PenJoinStyle.RoundJoin,
-                    )
-                )
+                painter.setPen(pen)
                 painter.drawPath(path)
         else:
             painter.setPen(
