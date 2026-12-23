@@ -16808,17 +16808,23 @@ class MainWindow(QMainWindow):
             track is not None and self._tray_mini_animated_enabled()
         )
         self._tray_mini.set_animated(animated)
+        cover_size = self._tray_mini.cover_request_size()
         if track is not None:
             cover_url = ""
             try:
-                cover_url = track.get_cover_url("200x200") or ""
+                cover_url = track.get_cover_url(cover_size) or ""
             except Exception:  # noqa: BLE001
                 cover_url = ""
             self._tray_mini.set_track(
-                track_title(track), track_artists(track), cover_url
+                track_title(track),
+                track_artists(track),
+                cover_url,
+                cover_size,
             )
         else:
-            self._tray_mini.set_track("Ничего не играет", "")
+            self._tray_mini.set_track(
+                "Ничего не играет", "", "", cover_size
+            )
         self._tray_mini.set_playing(self.player.is_playing)
 
     def _show_tray_mini(self) -> None:

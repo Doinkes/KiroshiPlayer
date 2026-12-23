@@ -42,6 +42,7 @@ class TrayMiniPlayer(QWidget):
         self._title = ""
         self._artist = ""
         self._cover_url = ""
+        self._cover_size = "200x200"
         self._playing = False
         self._animated = False
 
@@ -114,18 +115,34 @@ class TrayMiniPlayer(QWidget):
         self._apply_text()
         self.update()
 
+    def cover_request_size(self) -> str:
+        """Размер обложки ровно под физический размер мини-плеера."""
+        ratio = max(1.0, float(self.devicePixelRatioF() or 1.0))
+        side = max(24, int(round(self.cover.width() * ratio)))
+        return f"{side}x{side}"
+
     def set_track(
-        self, title: str, artist: str, cover_url: str = ""
+        self,
+        title: str,
+        artist: str,
+        cover_url: str = "",
+        cover_size: str = "200x200",
     ) -> None:
         new_title = title or "Ничего не играет"
         new_artist = artist or ""
         new_url = cover_url or ""
-        changed = new_title != self._title or new_artist != self._artist
+        new_size = cover_size or "200x200"
+        changed = (
+            new_title != self._title
+            or new_artist != self._artist
+            or new_size != self._cover_size
+        )
         self._title = new_title
         self._artist = new_artist
         if new_url != self._cover_url or changed:
             self._cover_url = new_url
-            self.cover.set_url(new_url, "200x200")
+            self._cover_size = new_size
+            self.cover.set_url(new_url, new_size)
             self.cover.reset_spin_angle()
         self._apply_text()
 
