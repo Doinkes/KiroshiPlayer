@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from app.config import CACHE_DIR
+from app.generated_covers import generated_cover_url
 from app.textutil import (
     looks_broken_tag,
     parse_filename_tags,
@@ -83,11 +84,14 @@ class DiskTrack:
             return f"local-cover:{self.cover_path}"
         if self.stream_url:
             seed = f"stream|{self.title}|{self.stream_url}"
-            return generated_cover_url(seed, self.title)
-        artist = self.artists[0].name if self.artists else ""
-        album = self.albums[0].title if self.albums else ""
-        seed = f"{artist}|{album}|{self.folder}"
-        return generated_cover_url(seed, album or self.title)
+        else:
+            cue = (
+                f"#{int(self.cue_start_ms or 0)}"
+                if self.is_cue_segment
+                else ""
+            )
+            seed = f"disk|{self.path}{cue}"
+        return generated_cover_url(seed, self.title)
 
     @property
     def is_cue_segment(self) -> bool:
@@ -110,22 +114,6 @@ class DiskTrack:
                 int(self.duration_ms),
             )
         return int(self.duration_ms)
-
-
-def _initials(value: str) -> str:
-    words = re.findall(r"[^\W\d_]+", value, re.UNICODE)
-    if words:
-        text = "".join(word[0] for word in words[:2])
-    else:
-        text = value.strip()[:2]
-    return text.upper() or "♪"
-
-
-def generated_cover_url(seed: str, label: str = "") -> str:
-    digest = hashlib.md5(  # noqa: S324
-        seed.casefold().encode("utf-8", "replace")
-    ).hexdigest()[:12]
-    return f"generated-cover:{digest}|{_initials(label)}"
 
 
 @dataclass(slots=True)

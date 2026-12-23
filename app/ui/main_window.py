@@ -127,6 +127,7 @@ from app.ui.widgets import (
     resolved_tile_metrics,
     text_button,
 )
+from app.ui.widgets import cover_url as track_cover_url
 from app.workers import run_task, shutdown_tasks
 
 logger = logging.getLogger("kiroshi")
@@ -3869,7 +3870,7 @@ class AlbumPage(QWidget):
             cover_url = ""
         if not cover_url and tracks:
             try:
-                cover_url = tracks[0].get_cover_url("600x600") or ""
+                cover_url = track_cover_url(tracks[0], "600x600")
             except Exception:  # noqa: BLE001
                 cover_url = ""
         self.cover.set_url(cover_url, "600x600")
@@ -6948,7 +6949,7 @@ class MainPage(QWidget):
         self.player_title.setText(track_title(track))
         self.player_meta.setText(track_meta(track))
         self.player_cover.set_url(
-            track.get_cover_url("400x400"), "400x400"
+            track_cover_url(track, "400x400"), "400x400"
         )
         self.radio_page.set_track(
             track,
@@ -9777,7 +9778,7 @@ class MainPage(QWidget):
         self.player_title.setText(track_title(track))
         self.player_meta.setText(track_meta(track))
         self.player_cover.set_url(
-            track.get_cover_url("400x400"), "400x400"
+            track_cover_url(track, "400x400"), "400x400"
         )
         self._update_bitrate(track)
 
@@ -10760,7 +10761,7 @@ class MainPage(QWidget):
             self._toast("Орбита уже закреплена")
             return
         try:
-            cover = track.get_cover_url("200x200") or ""
+            cover = track_cover_url(track, "200x200") or ""
         except Exception:  # noqa: BLE001
             cover = ""
         pins.append(
@@ -12057,7 +12058,7 @@ class MainPage(QWidget):
         self.player_title.setText(track_title(track))
         self.player_meta.setText(track_meta(track))
         self.player_cover.set_url(
-            track.get_cover_url("400x400"), "400x400"
+            track_cover_url(track, "400x400"), "400x400"
         )
         # Сначала оформляем новый трек: set_track() сбрасывает шкалу,
         # поэтому запускать воспроизведение нужно после него, иначе
@@ -12957,7 +12958,9 @@ class MainPage(QWidget):
         self.player_title.setText(track_title(track))
         self.player_meta.setText(track_meta(track))
         try:
-            self.player_cover.set_url(track.get_cover_url("400x400") or "", "400x400")
+            self.player_cover.set_url(
+                track_cover_url(track, "400x400"), "400x400"
+            )
         except Exception:
             self.player_cover.set_url("")
         track_id = int(track.id)
@@ -17239,15 +17242,15 @@ class MainWindow(QMainWindow):
         self._tray_mini.set_animated(animated)
         cover_size = self._tray_mini.cover_request_size()
         if track is not None:
-            cover_url = ""
+            tray_cover = ""
             try:
-                cover_url = track.get_cover_url(cover_size) or ""
+                tray_cover = track_cover_url(track, cover_size) or ""
             except Exception:  # noqa: BLE001
-                cover_url = ""
+                tray_cover = ""
             self._tray_mini.set_track(
                 track_title(track),
                 track_artists(track),
-                cover_url,
+                tray_cover,
                 cover_size,
             )
         else:

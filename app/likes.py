@@ -35,7 +35,7 @@ def _fixed_url(value: Any, size: str = "400x400") -> str:
     url = _text(value)
     if not url:
         return ""
-    if url.startswith("local-cover:"):
+    if url.startswith(("local-cover:", "generated-cover:")):
         return url
     if url.startswith(("http://", "https://")):
         return url
@@ -56,7 +56,17 @@ def _track_album(track: Any) -> Any | None:
 
 def _track_cover(track: Any, size: str) -> str:
     try:
-        return _fixed_url(track.get_cover_url(size), size)
+        url = _fixed_url(track.get_cover_url(size), size)
+    except Exception:  # noqa: BLE001
+        url = ""
+    if url:
+        return url
+    if track is None:
+        return ""
+    try:
+        from app.generated_covers import missing_track_cover_url
+
+        return missing_track_cover_url(track)
     except Exception:  # noqa: BLE001
         return ""
 
@@ -64,12 +74,15 @@ def _track_cover(track: Any, size: str) -> str:
 def _album_cover(album: Any, track: Any, size: str) -> str:
     url = ""
     if album is not None:
-        try:
-            url = _fixed_url(album.get_cover_url(size), size)
-        except Exception:  # noqa: BLE001
-            url = ""
-        if not url:
-            url = _fixed_url(getattr(album, "cover_uri", ""), size)
+        raw_uri = getattr(album, "cover_uri", None)
+        empty_uri = isinstance(raw_uri, str) and not raw_uri.strip()
+        if not empty_uri:
+            try:
+                url = _fixed_url(album.get_cover_url(size), size)
+            except Exception:  # noqa: BLE001
+                url = ""
+        if not url and raw_uri:
+            url = _fixed_url(raw_uri, size)
     return url or _track_cover(track, size)
 
 
@@ -85,7 +98,7 @@ def _artist_cover(artist: Any, size: str) -> str:
 
 
 def _resize_cover_url(url: str, size: str) -> str:
-    if not url or url.startswith("local-cover:"):
+    if not url or url.startswith(("local-cover:", "generated-cover:")):
         return url
     if size and "400x400" in url:
         return url.replace("400x400", size)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import time
 from collections.abc import Callable, Iterable
+from urllib.parse import urlparse
 
 from PySide6.QtCore import (
     QAbstractAnimation,
@@ -58,6 +59,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.covers import CoverLoader, CoverView
+from app.generated_covers import missing_track_cover_url
 from app.service import Track, format_duration, track_meta, track_title
 from app.ui.theme import is_light, restyle
 
@@ -236,18 +238,34 @@ class SmoothWheelScroller(QObject):
         return True
 
 
+def _valid_remote_cover(url: str) -> bool:
+    if not url.startswith(("http://", "https://")):
+        return False
+    if len(url) <= len("https://"):
+        return False
+    try:
+        host = urlparse(url).hostname or ""
+    except ValueError:
+        return False
+    return bool(host) and "." in host
+
+
 def cover_url(track: Track, size: str = "200x200") -> str:
     try:
         url = track.get_cover_url(size)
-    except Exception:
+    except Exception:  # noqa: BLE001
+        url = ""
+    if isinstance(url, str):
+        if url.startswith(("local-cover:", "generated-cover:")):
+            return url
+        raw_uri = getattr(track, "cover_uri", None)
+        has_no_uri = isinstance(raw_uri, str) and not raw_uri.strip()
+        if _valid_remote_cover(url) and not has_no_uri:
+            return url
+    try:
+        return missing_track_cover_url(track)
+    except Exception:  # noqa: BLE001
         return ""
-    if not isinstance(url, str):
-        return ""
-    if url.startswith(("local-cover:", "generated-cover:")):
-        return url
-    if url.startswith("http") and len(url) > len("https://"):
-        return url
-    return ""
 
 
 class TitleTooltip(QObject):

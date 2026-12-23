@@ -46,6 +46,7 @@ from app.animated_cover import (
     spin_motion_blur_strength,
     spin_size_speed_scale,
 )
+from app.blank_covers import render_generated_cover_url
 from app.config import COVER_CACHE_DIR
 from app.workers import run_task
 
@@ -314,57 +315,11 @@ class CoverLoader(QObject):
     def _generate(
         key: str, token: int, url: str, size: str
     ) -> tuple[str, int, QImage | None]:
-        """Рисует детерминированную обложку, если тегов и картинок нет."""
+        """Рисует квадратную обложку-болванку для трека без обложки."""
         try:
-            width, height = CoverLoader._parse_size(size)
-            width = min(max(1, width), 600)
-            height = min(max(1, height), 600)
-            payload = url[len("generated-cover:") :]
-            digest, _sep, label = payload.partition("|")
-            try:
-                number = int(digest[:6], 16)
-            except ValueError:
-                number = 0
-            hue = number % 360
-            first = QColor.fromHsv(
-                hue, 115 + number % 40, 80 + number % 35
-            )
-            second = QColor.fromHsv(
-                (hue + 38) % 360, 145, 58 + number % 30
-            )
-            image = QImage(
-                width,
-                height,
-                QImage.Format.Format_ARGB32_Premultiplied,
-            )
-            painter = QPainter(image)
-            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-            gradient = QLinearGradient(0, 0, width, height)
-            gradient.setColorAt(0.0, first)
-            gradient.setColorAt(1.0, second)
-            painter.fillRect(image.rect(), gradient)
-            painter.setPen(QColor(255, 255, 255, 28))
-            painter.setBrush(QColor(255, 255, 255, 24))
-            circle = max(width, height) * 0.46
-            painter.drawEllipse(
-                QRectF(
-                    width / 2 - circle / 2,
-                    height / 2 - circle / 2,
-                    circle,
-                    circle,
-                )
-            )
-            font = QFont("Segoe UI")
-            font.setPixelSize(max(18, int(min(width, height) * 0.30)))
-            font.setBold(True)
-            painter.setFont(font)
-            painter.setPen(QColor(255, 255, 255, 220))
-            painter.drawText(
-                image.rect(),
-                Qt.AlignmentFlag.AlignCenter,
-                label or "♪",
-            )
-            painter.end()
+            image = render_generated_cover_url(url, size)
+            if image.isNull():
+                return key, token, None
             return key, token, image
         except Exception:  # noqa: BLE001
             return key, token, None
@@ -603,7 +558,7 @@ class CoverView(QWidget):
 
     def _uses_animated_pattern(self) -> bool:
         url = self._url or ""
-        return not url or url.startswith("generated-cover:")
+        return not url
 
     def set_animated_mode(self, mode: str | None) -> None:
         """Переключает обложку между обычной и анимированным диском."""
@@ -732,12 +687,7 @@ class CoverView(QWidget):
             source = None
         url = self._url or ""
         pattern_seed: int | None = None
-        if url.startswith("generated-cover:"):
-            # У трека нет настоящей обложки: вместо текстовой
-            # заглушки рисуем вращающийся узор на диске.
-            source = None
-            pattern_seed = pattern_seed_for(url)
-        elif source is None and not url:
+        if source is None and not url:
             pattern_seed = pattern_seed_for(self._key or "disc")
         if source is not None:
             source = self._disc_source_for_size(source)
