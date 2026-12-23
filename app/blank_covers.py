@@ -448,40 +448,17 @@ def _draw_print_details(
         painter.restore()
 
 
-def render_blank_cover(
-    side: int,
-    variant: int,
-    title: str = "",
-) -> QImage:
-    """Рисует квадратную обложку-болванку заданного размера."""
-    _ensure_fonts()
-    side = max(16, int(side))
-    variant = int(variant) % COVER_COUNT
-    pal = PALETTES[variant]
+def _paint_blank_surface(
+    painter: QPainter, pal: dict[str, str], vis: QRectF
+) -> None:
+    """Металлическая поверхность болванки: базовый цвет, сектора
+    отражения, радужность и мягкий блик."""
     c_dark = QColor(pal["dark"])
     c_base = QColor(pal["base"])
     c_mid = QColor(pal["mid"])
     c_light = QColor(pal["light"])
     c_hot = QColor(pal["hot"])
     white = QColor("#ffffff")
-
-    image = QImage(side, side, QImage.Format.Format_ARGB32_Premultiplied)
-    image.fill(c_base)
-    painter = QPainter(image)
-    painter.setRenderHints(
-        QPainter.RenderHint.Antialiasing
-        | QPainter.RenderHint.TextAntialiasing
-        | QPainter.RenderHint.SmoothPixmapTransform,
-        True,
-    )
-    painter.save()
-    side_scale = side / _COVER_SIZE
-    painter.scale(side_scale, side_scale)
-    painter.translate(_COVER_SIZE / 2.0, _COVER_SIZE / 2.0)
-    painter.scale(_SCALE, _SCALE)
-    painter.translate(-_CX, -_CY)
-    half = (_COVER_SIZE / 2.0) / _SCALE + 4.0
-    vis = QRectF(_CX - half, _CY - half, half * 2.0, half * 2.0)
 
     base = QLinearGradient(vis.topLeft(), vis.bottomRight())
     base.setColorAt(0.00, _mix(c_light, white, 0.36))
@@ -536,10 +513,8 @@ def render_blank_cover(
     painter.setBrush(soft)
     painter.drawRect(vis)
 
-    _draw_print_details(painter, pal, title or pal["sample"])
-    painter.restore()
 
-    # Мелкое фотографическое зерно поверх всей квадратной обложки.
+def _paint_blank_grain(painter: QPainter, side: int) -> None:
     noise = _noise_image()
     tile = max(1, int(round(side * _NOISE_SIZE / _COVER_SIZE)))
     for ty in range(0, side, tile):
@@ -549,6 +524,85 @@ def render_blank_cover(
                 noise,
                 QRectF(0.0, 0.0, _NOISE_SIZE, _NOISE_SIZE),
             )
+
+
+def _make_cover_painter(image: QImage) -> QPainter:
+    painter = QPainter(image)
+    painter.setRenderHints(
+        QPainter.RenderHint.Antialiasing
+        | QPainter.RenderHint.TextAntialiasing
+        | QPainter.RenderHint.SmoothPixmapTransform,
+        True,
+    )
+    return painter
+
+
+def _begin_cover_layout(painter: QPainter, side: int) -> QRectF:
+    side_scale = side / _COVER_SIZE
+    painter.scale(side_scale, side_scale)
+    painter.translate(_COVER_SIZE / 2.0, _COVER_SIZE / 2.0)
+    painter.scale(_SCALE, _SCALE)
+    painter.translate(-_CX, -_CY)
+    half = (_COVER_SIZE / 2.0) / _SCALE + 4.0
+    return QRectF(_CX - half, _CY - half, half * 2.0, half * 2.0)
+
+
+def render_blank_cover(
+    side: int,
+    variant: int,
+    title: str = "",
+) -> QImage:
+    """Рисует квадратную обложку-болванку заданного размера."""
+    _ensure_fonts()
+    side = max(16, int(side))
+    variant = int(variant) % COVER_COUNT
+    pal = PALETTES[variant]
+
+    image = QImage(side, side, QImage.Format.Format_ARGB32_Premultiplied)
+    image.fill(QColor(pal["base"]))
+    painter = _make_cover_painter(image)
+    painter.save()
+    vis = _begin_cover_layout(painter, side)
+    _paint_blank_surface(painter, pal, vis)
+    _draw_print_details(painter, pal, title or pal["sample"])
+    painter.restore()
+    _paint_blank_grain(painter, side)
+    painter.end()
+    return image
+
+
+def render_blank_cover_surface(side: int, variant: int) -> QImage:
+    """Неподвижная поверхность болванки без печати (для диска)."""
+    side = max(16, int(side))
+    variant = int(variant) % COVER_COUNT
+    pal = PALETTES[variant]
+    image = QImage(side, side, QImage.Format.Format_ARGB32_Premultiplied)
+    image.fill(QColor(pal["base"]))
+    painter = _make_cover_painter(image)
+    painter.save()
+    vis = _begin_cover_layout(painter, side)
+    _paint_blank_surface(painter, pal, vis)
+    painter.restore()
+    _paint_blank_grain(painter, side)
+    painter.end()
+    return image
+
+
+def render_blank_cover_print(
+    side: int, variant: int, title: str = ""
+) -> QImage:
+    """Прозрачный слой печати болванки (вращается вместе с диском)."""
+    _ensure_fonts()
+    side = max(16, int(side))
+    variant = int(variant) % COVER_COUNT
+    pal = PALETTES[variant]
+    image = QImage(side, side, QImage.Format.Format_ARGB32_Premultiplied)
+    image.fill(Qt.GlobalColor.transparent)
+    painter = _make_cover_painter(image)
+    painter.save()
+    _begin_cover_layout(painter, side)
+    _draw_print_details(painter, pal, title or pal["sample"])
+    painter.restore()
     painter.end()
     return image
 

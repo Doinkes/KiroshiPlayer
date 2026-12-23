@@ -981,14 +981,40 @@ def paint_animated_cover(
     overlay: QPixmap,
     motion_blur: float = 0.0,
     supersample: int = 1,
+    backdrop: QPixmap | None = None,
 ) -> None:
-    """Рисует диск (с печатью или пустой) и накладывает статичный слой."""
+    """Рисует диск (с печатью или пустой) и накладывает статичный слой.
+
+    ``backdrop`` — неподвижная подложка под вращающейся печатью (например,
+    металлическая поверхность болванки), не участвующая в повороте и
+    смазе движения.
+    """
     side = max(1.0, min(float(width), float(height)))
     offset_x = (float(width) - side) / 2.0
     offset_y = (float(height) - side) / 2.0
     scale = side / SCALE
     cx, cy, radius = cover_geometry(mode)
     art_ring = _ring_path(cx, cy, radius * R_ART_OUT, radius * R_ART_IN)
+    if backdrop is not None and not backdrop.isNull():
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(
+            QPainter.RenderHint.SmoothPixmapTransform, True
+        )
+        painter.translate(offset_x, offset_y)
+        painter.scale(scale, scale)
+        painter.setClipPath(art_ring, Qt.ClipOperation.IntersectClip)
+        painter.drawPixmap(
+            QRectF(
+                cx - radius,
+                cy - radius,
+                radius * 2.0,
+                radius * 2.0,
+            ),
+            backdrop,
+            QRectF(backdrop.rect()),
+        )
+        painter.restore()
     has_art = source is not None and not source.isNull()
     blur = max(0.0, min(1.0, float(motion_blur)))
     trail = MOTION_BLUR_TRAIL_DEG * blur
