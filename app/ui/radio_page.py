@@ -1856,6 +1856,24 @@ class RadioPage(QWidget):
             lambda: self._open_sound_popup("quality", self.quality_button)
         )
         self.more_button.clicked.connect(self._on_more_button_clicked)
+        # Иконки нижнего плеера рисуем без сглаживания — так они чётче.
+        for button in (
+            self.speaker_button,
+            self.dislike_button,
+            self.prev_button,
+            self.play_button,
+            self.next_button,
+            self.like_button,
+            self.more_button,
+            self.speed_down_button,
+            self.speed_up_button,
+            self.speed_reset_button,
+            self.timer_button,
+            self.repeat_button,
+            self.eq_button,
+            self.quality_button,
+        ):
+            button.set_antialiased(False)
         self.volume_slider.valueChanged.connect(self.volumeChanged.emit)
         self.volume_slider.sliderPressed.connect(self._on_volume_pressed)
         self.volume_slider.sliderReleased.connect(self._on_volume_released)
@@ -4060,8 +4078,6 @@ class RadioPage(QWidget):
             self.searchAnimatedCoversChanged.emit(active)
 
     def _toggle_search_animated_covers(self, checked: bool) -> None:
-        if not self._search_tiles_in_groups:
-            return
         self.set_search_animated_covers(checked, notify=True)
 
     @property
@@ -4145,7 +4161,6 @@ class RadioPage(QWidget):
         animated = menu.addAction("Анимированная обложка")
         animated.setCheckable(True)
         animated.setChecked(self._search_animated_covers)
-        animated.setEnabled(bool(self._search_tiles_in_groups))
         animated.triggered.connect(self._toggle_search_animated_covers)
         menu.addSeparator()
         add_tile_size_submenu(

@@ -503,6 +503,7 @@ class RoundButton(QToolButton):
         self._style = style
         self._active_color = QColor(active_color)
         self._active = False
+        self._antialiased = True
         self._hover_suppressed = False
         self._busy = False
         self._busy_angle = 0.0
@@ -547,6 +548,13 @@ class RoundButton(QToolButton):
             self._active_color = value
             self.update()
 
+    def set_antialiased(self, enabled: bool) -> None:
+        """Включает/выключает сглаживание при отрисовке кнопки."""
+        enabled = bool(enabled)
+        if enabled != self._antialiased:
+            self._antialiased = enabled
+            self.update()
+
     def set_hover_suppressed(self, suppressed: bool) -> None:
         if suppressed != self._hover_suppressed:
             self._hover_suppressed = suppressed
@@ -582,7 +590,9 @@ class RoundButton(QToolButton):
 
     def paintEvent(self, event) -> None:  # noqa: N802, ANN001
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(
+            QPainter.RenderHint.Antialiasing, self._antialiased
+        )
         side = min(self.width(), self.height())
         rect = QRectF(0.8, 0.8, self.width() - 1.6, self.height() - 1.6)
         enabled = self.isEnabled()
@@ -667,7 +677,11 @@ class RoundButton(QToolButton):
             light = is_light()
             if not enabled:
                 icon = QColor("#B4B4BC") if light else QColor("#4B4B55")
-            elif (hover or down) and not flat_mode:
+            elif (
+                (hover or down)
+                and not flat_mode
+                and self._mode != "bookmark"
+            ):
                 background = QColor("#F0CB3C") if down else QColor("#FFDB4D")
                 if self._active:
                     icon = QColor("#16161A") if light else QColor("#FFFFFF")
@@ -676,6 +690,8 @@ class RoundButton(QToolButton):
             else:
                 if self._active and self._mode == "like":
                     icon = QColor("#121216") if light else QColor("#FFFFFF")
+                elif self._active and self._mode == "bookmark":
+                    icon = QColor("#4A4A55") if light else QColor("#C9C9D2")
                 elif self._active and self._mode in {
                     "repeat",
                     "repeat_track",
