@@ -41,7 +41,9 @@ class TrayMiniPlayer(QWidget):
         self.setFixedSize(self.WIDTH, self.HEIGHT)
         self._title = ""
         self._artist = ""
+        self._cover_url = ""
         self._playing = False
+        self._animated = False
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(12, 8, 8, 8)
@@ -115,15 +117,33 @@ class TrayMiniPlayer(QWidget):
     def set_track(
         self, title: str, artist: str, cover_url: str = ""
     ) -> None:
-        self._title = title or "Ничего не играет"
-        self._artist = artist or ""
-        self.cover.set_url(cover_url, "200x200")
+        new_title = title or "Ничего не играет"
+        new_artist = artist or ""
+        new_url = cover_url or ""
+        changed = new_title != self._title or new_artist != self._artist
+        self._title = new_title
+        self._artist = new_artist
+        if new_url != self._cover_url or changed:
+            self._cover_url = new_url
+            self.cover.set_url(new_url, "200x200")
+            self.cover.reset_spin_angle()
         self._apply_text()
 
     def set_playing(self, playing: bool) -> None:
         self._playing = bool(playing)
         self.play_button.set_mode("pause" if playing else "play")
+        self._sync_cover_spin()
         self.refresh_theme()
+
+    def set_animated(self, animated: bool) -> None:
+        animated = bool(animated)
+        if animated != self._animated:
+            self._animated = animated
+        self.cover.set_animated_mode("disc" if animated else None)
+        self._sync_cover_spin()
+
+    def _sync_cover_spin(self) -> None:
+        self.cover.set_spinning(self._animated and self._playing)
 
     def _apply_text(self) -> None:
         width = self.title.width()

@@ -16765,11 +16765,49 @@ class MainWindow(QMainWindow):
             if self._tray_mini.isVisible():
                 self._schedule_tray_mini_hide()
 
+    def _tray_mini_animated_enabled(self) -> bool:
+        page = getattr(self, "main_page", None)
+        settings = self.settings
+        context = ""
+        if page is not None:
+            context = str(
+                getattr(page, "_audio_context", None)
+                or getattr(page, "_play_context", None)
+                or ""
+            )
+        if context == "disk":
+            return bool(settings.disk_animated_covers)
+        if context == "local":
+            return bool(
+                settings.orbit_animated_covers
+                or settings.disk_animated_covers
+            )
+        if context == "echo":
+            return bool(settings.search_animated_covers)
+        if context == "likes":
+            return bool(settings.likes_animated_covers)
+        if context == "wave":
+            return bool(settings.orbit_animated_covers)
+        tab = getattr(
+            getattr(page, "radio_page", None), "_active_tab", "wave"
+        )
+        if tab == "likes":
+            return bool(settings.likes_animated_covers)
+        if tab == "search":
+            return bool(settings.search_animated_covers)
+        if tab == "disk":
+            return bool(settings.disk_animated_covers)
+        return bool(settings.orbit_animated_covers)
+
     def _update_tray_mini(self) -> None:
         track = (
             self.main_page._audio_track
             or self.main_page._current
         )
+        animated = bool(
+            track is not None and self._tray_mini_animated_enabled()
+        )
+        self._tray_mini.set_animated(animated)
         if track is not None:
             cover_url = ""
             try:
