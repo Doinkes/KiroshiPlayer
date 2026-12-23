@@ -40,6 +40,7 @@ MOTION_BLUR_SAMPLES = 16
 MOTION_BLUR_MIN_PLAYBACK_RATE = 1.1
 MOTION_BLUR_FULL_PLAYBACK_RATE = 2.0
 MOTION_BLUR_BOOST_FADE = 0.9
+MOTION_BLUR_BOOST_FAST_FADE = 0.6
 _SPIN_BOOST_CURVE_AREA = (
     2.0 * SPIN_BOOST_ATTACK / 3.0
     + (SPIN_BOOST_DURATION - SPIN_BOOST_ATTACK)
@@ -166,11 +167,14 @@ def _motion_blur_rate_strength(rate: float) -> float:
     return min(1.0, (rate - MOTION_BLUR_MIN_PLAYBACK_RATE) / span)
 
 
-def spin_motion_blur_strength(now: float | None = None) -> float:
+def spin_motion_blur_strength(
+    now: float | None = None, *, fast_boost_fade: bool = False
+) -> float:
     """Смаз вращения: 0 до скорости 1.1x, 1 на 2x и выше (и на пике перемотки).
 
-    После раскрутки от перемотки смаз гаснет быстрее, чем вращение:
-    пока диск дораскручивается, тени и блики уже чёткие.
+    После раскрутки от перемотки смаз гаснет раньше вращения. Обычные
+    обложки затухают плавно по S-кривой, обложки-болванки — быстрее и
+    линейно (``fast_boost_fade``).
     """
     current = time.perf_counter() if now is None else float(now)
     base = _motion_blur_rate_strength(_playback_rate)
@@ -185,13 +189,21 @@ def spin_motion_blur_strength(now: float | None = None) -> float:
     if boost_start is not None and _spin_boost_peak_extra > 0.0:
         elapsed = current - boost_start
         if 0.0 <= elapsed < SPIN_BOOST_DURATION:
-            if elapsed >= MOTION_BLUR_BOOST_FADE:
+            duration = (
+                MOTION_BLUR_BOOST_FAST_FADE
+                if fast_boost_fade
+                else MOTION_BLUR_BOOST_FADE
+            )
+            if elapsed >= duration - 1e-9:
                 fade = 0.0
             else:
-                # Плавное затухание без резкого обрыва: сначала держим
-                # силу, затем мягко сводим к нулю на хвосте.
-                u = 1.0 - elapsed / max(MOTION_BLUR_BOOST_FADE, 1e-6)
-                fade = u * u * (3.0 - 2.0 * u)
+                u = 1.0 - elapsed / max(duration, 1e-6)
+                if fast_boost_fade:
+                    fade = u
+                else:
+                    # Плавное затухание без резкого обрыва: сначала держим
+                    # силу, затем мягко сводим к нулю на хвосте.
+                    fade = u * u * (3.0 - 2.0 * u)
             strength = max(base, strength * fade)
     return min(1.0, max(base, strength))
 

@@ -676,7 +676,11 @@ class CoverView(QWidget):
         # на соседние неподвижные обложки не должно его включать.
         if not self._spin_timer.isActive():
             return 0.0
-        return spin_motion_blur_strength()
+        return spin_motion_blur_strength(
+            fast_boost_fade=(self._url or "").startswith(
+                "generated-cover:"
+            )
+        )
 
     def _generated_cover_info(self) -> tuple[int, str] | None:
         url = self._url or ""
