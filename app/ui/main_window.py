@@ -7009,6 +7009,33 @@ class MainPage(QWidget):
             )
         self._disk_focused_track_id = int(self._current.id)
 
+    def _clear_inactive_playback_lists(self, active_context: str | None) -> None:
+        """Гасит диски во вкладках, где сейчас не играет их плеер."""
+        if active_context != "likes":
+            likes = getattr(self, "likes_page", None)
+            proxy = getattr(likes, "list", None)
+            if proxy is not None:
+                proxy.set_play_state(False)
+        if active_context != "album":
+            album = getattr(self, "album_page", None)
+            if album is not None:
+                album.set_play_state(False)
+        if active_context not in {"disk", "local"}:
+            disk = getattr(self, "disk_page", None)
+            if disk is not None:
+                disk.set_play_state(False)
+        if active_context != "echo":
+            radio = getattr(self, "radio_page", None)
+            if radio is not None:
+                for page in (
+                    getattr(radio, "echo_tracks", None),
+                    getattr(radio, "echo_playlist_tracks", None),
+                    getattr(radio, "echo_playlist_tiles", None),
+                ):
+                    setter = getattr(page, "set_play_state", None)
+                    if callable(setter):
+                        setter(False)
+
     def _sync_likes_playback_active(self) -> None:
         self.radio_page.set_likes_playback_active(
             self._play_context == "likes" and self._current is not None
@@ -11997,6 +12024,9 @@ class MainPage(QWidget):
             )
             return
         start_position = _playback_start_at_for(track, start_at)
+        clear_lists = getattr(self, "_clear_inactive_playback_lists", None)
+        if callable(clear_lists):
+            clear_lists("disk")
         if background:
             self._disk_track = track
             self._disk_position = start_position
@@ -12310,6 +12340,9 @@ class MainPage(QWidget):
                 ),
             )
             return
+        clear_lists = getattr(self, "_clear_inactive_playback_lists", None)
+        if callable(clear_lists):
+            clear_lists("local")
         self._play_context = "local"
         self._audio_context = "local"
         self._audio_track = track
@@ -12625,6 +12658,9 @@ class MainPage(QWidget):
                 ),
             )
             return
+        clear_lists = getattr(self, "_clear_inactive_playback_lists", None)
+        if callable(clear_lists):
+            clear_lists("local")
         self._local_orbit_active = True
         self._local_track = track
         self._local_position = _playback_start_at_for(track, start_at)
@@ -12843,6 +12879,9 @@ class MainPage(QWidget):
         apply_speed = getattr(self, "_apply_speed_for_context", None)
         if callable(apply_speed):
             apply_speed(target)
+        clear_lists = getattr(self, "_clear_inactive_playback_lists", None)
+        if callable(clear_lists):
+            clear_lists(target)
         if not background:
             self.radio_page.set_speed_locked(False)
             self.radio_page.set_local_repeat_enabled(False)
@@ -15905,6 +15944,17 @@ class MainPage(QWidget):
         self._apply_position_ui(self.seek.maximum(), position)
 
     def _on_playing_changed(self, playing: bool) -> None:
+        if not playing:
+            clear_context: str | None = None
+        elif _is_background_playback_for(self) and not _shuffle_in_likes_view_for(
+            self
+        ):
+            clear_context = None
+        else:
+            clear_context = self._play_context
+        clear_lists = getattr(self, "_clear_inactive_playback_lists", None)
+        if callable(clear_lists):
+            clear_lists(clear_context)
         if _audio_context_visible_for(self):
             self._sync_visible_audio_track()
         if _is_background_playback_for(self) and not _shuffle_in_likes_view_for(self):
