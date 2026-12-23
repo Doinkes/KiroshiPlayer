@@ -1856,24 +1856,6 @@ class RadioPage(QWidget):
             lambda: self._open_sound_popup("quality", self.quality_button)
         )
         self.more_button.clicked.connect(self._on_more_button_clicked)
-        # Иконки нижнего плеера рисуем без сглаживания — так они чётче.
-        for button in (
-            self.speaker_button,
-            self.dislike_button,
-            self.prev_button,
-            self.play_button,
-            self.next_button,
-            self.like_button,
-            self.more_button,
-            self.speed_down_button,
-            self.speed_up_button,
-            self.speed_reset_button,
-            self.timer_button,
-            self.repeat_button,
-            self.eq_button,
-            self.quality_button,
-        ):
-            button.set_antialiased(False)
         self.volume_slider.valueChanged.connect(self.volumeChanged.emit)
         self.volume_slider.sliderPressed.connect(self._on_volume_pressed)
         self.volume_slider.sliderReleased.connect(self._on_volume_released)
