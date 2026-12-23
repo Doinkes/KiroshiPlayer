@@ -88,6 +88,7 @@ class CoverLoader(QObject):
     """Общий загрузчик обложек с кэшем в памяти и на диске."""
 
     ready = Signal(str, QPixmap)
+    failed = Signal(str)
     idle = Signal()
 
     MEMORY_LIMIT_ITEMS = 512
@@ -408,6 +409,9 @@ class CoverLoader(QObject):
     def has_pending(self) -> bool:
         return bool(self._pending)
 
+    def is_pending(self, key: str) -> bool:
+        return bool(key) and key in self._pending
+
     def _start_load(
         self, key: str, url: str, size: str, token: int
     ) -> None:
@@ -467,9 +471,11 @@ class CoverLoader(QObject):
             return
         self._drop_pending(key)
         if image is None or image.isNull():
+            self.failed.emit(key)
             return
         pixmap = QPixmap.fromImage(image)
         if pixmap.isNull():
+            self.failed.emit(key)
             return
         self._remember(key, pixmap)
         self.ready.emit(key, pixmap)
@@ -487,10 +493,12 @@ class CoverLoader(QObject):
                 return
             if reply.error() != QNetworkReply.NetworkError.NoError:
                 self._drop_pending(key)
+                self.failed.emit(key)
                 return
             data = bytes(reply.readAll().data())
             if not data:
                 self._drop_pending(key)
+                self.failed.emit(key)
                 return
             run_task(
                 self._decode_remote,
@@ -525,6 +533,7 @@ class CoverView(QWidget):
     """Обложка со скруглёнными углами и аккуратным плейсхолдером."""
 
     pixmapChanged = Signal(QPixmap)
+    COVER_RETRY_DELAYS_MS = (400, 1200, 3000)
 
     def __init__(
         self,
@@ -562,8 +571,15 @@ class CoverView(QWidget):
         self._spin_timer = QTimer(self)
         self._spin_timer.setInterval(16)
         self._spin_timer.timeout.connect(self._advance_spin)
+        self._cover_retry_timer = QTimer(self)
+        self._cover_retry_timer.setSingleShot(True)
+        self._cover_retry_timer.timeout.connect(
+            self._retry_cover_after_failure
+        )
+        self._cover_retry_attempts = 0
         self.setFixedSize(size, size)
         loader.ready.connect(self._on_ready)
+        loader.failed.connect(self._on_load_failed)
 
     # ------------------------------------------------------- animated cover
 
@@ -655,6 +671,8 @@ class CoverView(QWidget):
     def showEvent(self, event) -> None:  # noqa: N802, ANN001
         super().showEvent(event)
         self._sync_spin_timer()
+        if self.is_cover_missing() and not self._requested:
+            self.retry_missing_cover()
 
     def hideEvent(self, event) -> None:  # noqa: N802, ANN001
         self._spin_timer.stop()
@@ -741,6 +759,8 @@ class CoverView(QWidget):
         if key == self._key:
             return
         self._release_request()
+        self._cover_retry_timer.stop()
+        self._cover_retry_attempts = 0
         self._key = key
         self._url = url
         self._size = size
@@ -760,6 +780,8 @@ class CoverView(QWidget):
 
     def set_pixmap(self, pixmap: QPixmap | None) -> None:
         self._release_request()
+        self._cover_retry_timer.stop()
+        self._cover_retry_attempts = 0
         self._key = ""
         self._url = ""
         self._pixmap = pixmap
@@ -773,6 +795,8 @@ class CoverView(QWidget):
     def clear(self) -> None:
         """Забывает обложку и отменяет её загрузку (для пула плиток)."""
         self._release_request()
+        self._cover_retry_timer.stop()
+        self._cover_retry_attempts = 0
         self._spin_timer.stop()
         self._spin_requested = False
         self._key = ""
@@ -808,10 +832,55 @@ class CoverView(QWidget):
         self._rendered = pixmap
         return True
 
+    def is_cover_missing(self) -> bool:
+        """Нужна ли обложка, но ни исходника, ни готовой картинки ещё нет."""
+        if not self._key or self._uses_animated_pattern():
+            return False
+        return self._pixmap is None and self._rendered is None
+
+    def retry_missing_cover(self) -> bool:
+        """Проверяет отсутствующую обложку и запускает загрузку заново."""
+        if not self.is_cover_missing():
+            return False
+        if self._requested and self._loader.is_pending(self._key):
+            return False
+        self._requested = False
+        self._cover_retry_timer.stop()
+        self._cover_retry_attempts = 0
+        if self._animated_mode is None and self._try_cached_rendered():
+            self.update()
+            return True
+        self._ensure_source()
+        self.update()
+        return True
+
+    def _on_load_failed(self, key: str) -> None:
+        if key != self._key:
+            return
+        self._requested = False
+        if not self.is_cover_missing() or not self.isVisible():
+            return
+        if self._cover_retry_attempts >= len(self.COVER_RETRY_DELAYS_MS):
+            return
+        delay = self.COVER_RETRY_DELAYS_MS[self._cover_retry_attempts]
+        self._cover_retry_attempts += 1
+        self._cover_retry_timer.start(delay)
+
+    def _retry_cover_after_failure(self) -> None:
+        if not self.isVisible() or not self.is_cover_missing():
+            return
+        if self._requested and self._loader.is_pending(self._key):
+            return
+        self._requested = False
+        self._ensure_source()
+        self.update()
+
     def _on_ready(self, key: str, pixmap: QPixmap) -> None:
         if key != self._key:
             return
         self._requested = False
+        self._cover_retry_timer.stop()
+        self._cover_retry_attempts = 0
         self._pixmap = pixmap
         self._rendered = None
         self.update()
@@ -841,6 +910,7 @@ class CoverView(QWidget):
     def event(self, event) -> None:  # noqa: N802, ANN001
         if event.type() == QEvent.Type.Destroy:
             self._spin_timer.stop()
+            self._cover_retry_timer.stop()
             self._release_request()
             self._key = ""
         return super().event(event)

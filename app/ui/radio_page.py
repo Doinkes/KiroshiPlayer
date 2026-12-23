@@ -3993,8 +3993,24 @@ class RadioPage(QWidget):
             )
         self._update_global_back()
         self._sync_echo_player_visibility()
+        self._schedule_missing_cover_checks()
         self.search_overlay.update()
         self.update()
+
+    def retry_missing_covers(self) -> int:
+        """Перезапускает загрузку видимых обложек, которые не появились."""
+        retried = 0
+        for view in self.findChildren(CoverView):
+            if not view.isVisible():
+                continue
+            if view.retry_missing_cover():
+                retried += 1
+        return retried
+
+    def _schedule_missing_cover_checks(self) -> None:
+        """Проверяет обложки после открытия экрана и раскладки плиток."""
+        for delay in (0, 250, 900):
+            QTimer.singleShot(delay, self.retry_missing_covers)
 
     def center_echo_track(
         self, track_id: int, animated: bool = True
@@ -4555,6 +4571,7 @@ class RadioPage(QWidget):
                 if playlists
                 else "Плейлистов нет"
             )
+            self._schedule_missing_cover_checks()
 
     def set_genre_playlists_error(self, message: str) -> None:
         text = str(message or "").strip() or "Не удалось загрузить плейлисты"
@@ -4573,6 +4590,7 @@ class RadioPage(QWidget):
             f"Треков: {len(tracks)}" if tracks else "Ничего не найдено"
         )
         self._sync_echo_player_visibility()
+        self._schedule_missing_cover_checks()
 
     def set_echo_playlist_tracks(
         self, tracks: list[Track], liked_callback
@@ -4596,6 +4614,7 @@ class RadioPage(QWidget):
                 )
         self._apply_echo_playback()
         self._sync_echo_player_visibility()
+        self._schedule_missing_cover_checks()
 
     def set_echo_playback(
         self, track_id: int | None, playing: bool
