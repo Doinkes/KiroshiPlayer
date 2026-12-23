@@ -39,7 +39,7 @@ MOTION_BLUR_TRAIL_DEG = 56.0
 MOTION_BLUR_SAMPLES = 16
 MOTION_BLUR_MIN_PLAYBACK_RATE = 1.1
 MOTION_BLUR_FULL_PLAYBACK_RATE = 2.0
-MOTION_BLUR_BOOST_FADE = 0.6
+MOTION_BLUR_BOOST_FADE = 0.9
 _SPIN_BOOST_CURVE_AREA = (
     2.0 * SPIN_BOOST_ATTACK / 3.0
     + (SPIN_BOOST_DURATION - SPIN_BOOST_ATTACK)
@@ -185,10 +185,13 @@ def spin_motion_blur_strength(now: float | None = None) -> float:
     if boost_start is not None and _spin_boost_peak_extra > 0.0:
         elapsed = current - boost_start
         if 0.0 <= elapsed < SPIN_BOOST_DURATION:
-            fade = max(
-                0.0,
-                1.0 - elapsed / max(MOTION_BLUR_BOOST_FADE, 1e-6),
-            )
+            if elapsed >= MOTION_BLUR_BOOST_FADE:
+                fade = 0.0
+            else:
+                # Плавное затухание без резкого обрыва: сначала держим
+                # силу, затем мягко сводим к нулю на хвосте.
+                u = 1.0 - elapsed / max(MOTION_BLUR_BOOST_FADE, 1e-6)
+                fade = u * u * (3.0 - 2.0 * u)
             strength = max(base, strength * fade)
     return min(1.0, max(base, strength))
 
