@@ -4571,7 +4571,11 @@ def _sync_global_playback_for(page: QWidget) -> None:
     radio_page = getattr(page, "radio_page", None)
     setter = getattr(radio_page, "set_global_playback_active", None)
     if setter is not None:
-        setter(_continuous_playback_for(page))
+        settings = getattr(page, "settings", None)
+        # Без сохранения позиции у каждой вкладки свой плеер: звучащий
+        # в фоне трек не должен появляться на других вкладках.
+        shared = bool(getattr(settings, "remember_position", True))
+        setter(shared and _continuous_playback_for(page))
 
 
 def _audio_context_visible_for(page: QWidget) -> bool:
@@ -7361,6 +7365,9 @@ class MainPage(QWidget):
             if track is None:
                 self._play_context = "disk"
                 self._current = None
+                self.disk_page.set_current(None)
+                self.disk_page.set_play_state(False)
+                self.radio_page.set_disk_track_active(False)
                 self.radio_page.clear()
                 return
             self._restore_disk_ui()
@@ -7386,7 +7393,14 @@ class MainPage(QWidget):
                 # реально играющий трек, а не прошлый выбранный.
                 self._likes_track = self._audio_track
             elif (
-                self._audio_context
+                bool(
+                    getattr(
+                        getattr(self, "settings", None),
+                        "remember_position",
+                        True,
+                    )
+                )
+                and self._audio_context
                 not in (None, "likes", "disk", "wave", "local")
                 and self._player_context
                 not in (None, "disk", "wave", "local")
@@ -7407,6 +7421,9 @@ class MainPage(QWidget):
             if track is None:
                 self._play_context = "likes"
                 self._current = None
+                self.likes_page.list.set_playing(None)
+                self.likes_page.list.set_play_state(False)
+                self._sync_likes_playback_active()
                 self.radio_page.clear()
                 return
             self._restore_likes_ui()
@@ -7425,6 +7442,10 @@ class MainPage(QWidget):
             if track is None:
                 self._play_context = "echo"
                 self._current = None
+                self.radio_page.echo_tracks.set_playing(None)
+                self.radio_page.echo_playlist_tracks.set_playing(None)
+                self.radio_page.echo_playlist_tiles.set_playing(None)
+                self.radio_page.set_echo_playback(None, False)
                 self.radio_page.clear()
                 return
             self._restore_echo_ui(keep_audio=True)
@@ -12499,21 +12520,35 @@ class MainPage(QWidget):
             self.player_cover.set_url(track.get_cover_url("400x400") or "", "400x400")
         except Exception:
             self.player_cover.set_url("")
-        self.likes_page.list.set_playing(int(track.id))
-        self.likes_page.list.set_loading(int(track.id), False)
-        self.album_page.list.set_playing(int(track.id))
-        self.album_page.list.set_loading(int(track.id), False)
-        self.radio_page.echo_tracks.set_playing(int(track.id))
-        self.radio_page.echo_tracks.set_loading(int(track.id), False)
-        self.radio_page.echo_playlist_tracks.set_playing(int(track.id))
-        self.radio_page.echo_playlist_tiles.set_playing(int(track.id))
-        self.radio_page.echo_playlist_tracks.set_loading(
-            int(track.id), False
+        track_id = int(track.id)
+        context = self._play_context
+        shared_ui = bool(
+            getattr(
+                getattr(self, "settings", None),
+                "remember_position",
+                True,
+            )
         )
-        if self._play_context == "echo":
-            self.radio_page.center_echo_track(int(track.id))
+        # Без сохранения позиции у каждой вкладки свой плеер: не отмечаем
+        # трек выбранным/играющим в списках других вкладок.
+        if shared_ui or context == "likes":
+            self.likes_page.list.set_playing(track_id)
+            self.likes_page.list.set_loading(track_id, False)
+        if shared_ui or context in {"album", "albums"}:
+            self.album_page.list.set_playing(track_id)
+            self.album_page.list.set_loading(track_id, False)
+        if shared_ui or context == "echo":
+            self.radio_page.echo_tracks.set_playing(track_id)
+            self.radio_page.echo_tracks.set_loading(track_id, False)
+            self.radio_page.echo_playlist_tracks.set_playing(track_id)
+            self.radio_page.echo_playlist_tiles.set_playing(track_id)
+            self.radio_page.echo_playlist_tracks.set_loading(
+                track_id, False
+            )
+        if context == "echo":
+            self.radio_page.center_echo_track(track_id)
         self.radio_page.set_track(
-            track, self._is_liked(int(track.id)), cover
+            track, self._is_liked(track_id), cover
         )
         _apply_seek_markers_for(self, None)
         self.radio_page.set_track_downloaded(
@@ -15456,25 +15491,35 @@ class MainPage(QWidget):
         )
         self.play_button.set_mode("pause" if playing else "play")
         self.radio_page.set_playing(playing)
-        if self._current is not None and self._play_context not in {
-            "disk",
-            "local",
-        }:
-            keep = self._play_context == "likes"
-            self.likes_page.list.set_playing(
-                int(self._current.id) if (playing or keep) else None
+        shared_ui = bool(
+            getattr(
+                getattr(self, "settings", None),
+                "remember_position",
+                True,
             )
-        self.likes_page.list.set_play_state(playing)
-        if self._play_context in {"disk", "local"}:
+        )
+        context = self._play_context
+        if shared_ui or context == "likes":
+            if self._current is not None and context not in {"disk", "local"}:
+                keep = context == "likes"
+                self.likes_page.list.set_playing(
+                    int(self._current.id) if (playing or keep) else None
+                )
+            self.likes_page.list.set_play_state(playing)
+        if shared_ui or context == "album":
+            if self._current is not None:
+                self.album_page.list.set_playing(int(self._current.id))
+            self.album_page.list.set_play_state(playing)
+        if context in {"disk", "local"}:
             self.disk_page.set_play_state(playing)
-        self.album_page.list.set_play_state(playing)
-        self.radio_page.echo_tracks.set_play_state(playing)
-        self.radio_page.echo_playlist_tracks.set_play_state(playing)
-        self.radio_page.echo_playlist_tiles.set_play_state(playing)
-        if self._current is not None and self._play_context == "album":
-            self.album_page.list.set_playing(int(self._current.id))
-        if self._current is not None and self._play_context == "echo":
-            self.radio_page.echo_tracks.set_playing(int(self._current.id))
+        if shared_ui or context == "echo":
+            self.radio_page.echo_tracks.set_play_state(playing)
+            self.radio_page.echo_playlist_tracks.set_play_state(playing)
+            self.radio_page.echo_playlist_tiles.set_play_state(playing)
+        if self._current is not None and context == "echo":
+            self.radio_page.echo_tracks.set_playing(
+                int(self._current.id)
+            )
             self.radio_page.echo_playlist_tracks.set_playing(
                 int(self._current.id)
             )
@@ -15488,7 +15533,7 @@ class MainPage(QWidget):
                 self.radio_page.center_echo_track(
                     int(self._current.id)
                 )
-        elif self._play_context != "echo":
+        elif context != "echo":
             self.radio_page.set_echo_playback(None, False)
         if (
             playing
