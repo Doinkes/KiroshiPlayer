@@ -123,12 +123,12 @@ class Settings:
         "download_dir": str(DEFAULT_DOWNLOAD_DIR),
         "likes_page_size": 200,
         "likes_view": "cover",
-        "likes_animated_covers": False,
-        "likes_tiles_in_groups": False,
+        "likes_animated_covers": True,
+        "likes_tiles_in_groups": True,
         "likes_tile_size": 220,
         "search_tile_size": 220,
-        "search_tiles_in_groups": False,
-        "search_animated_covers": False,
+        "search_tiles_in_groups": True,
+        "search_animated_covers": True,
         "orbit_animated_covers": True,
         "albums_tile_size": 220,
         "likes_bookmarks_only": False,
@@ -177,9 +177,9 @@ class Settings:
         "download_covers": True,
         "disk_music_dir": "",
         "disk_view": "folders",
-        "disk_animated_covers": False,
+        "disk_animated_covers": True,
         "disk_nav": [],
-        "disk_tiles_in_groups": False,
+        "disk_tiles_in_groups": True,
         "disk_tile_size": 220,
         "disk_bookmarks": empty_string_bookmarks(),
         "disk_bookmark_added": {
@@ -811,7 +811,7 @@ class Settings:
 
     @property
     def likes_animated_covers(self) -> bool:
-        return bool(self._data.get("likes_animated_covers", False))
+        return bool(self._data.get("likes_animated_covers", True))
 
     @likes_animated_covers.setter
     def likes_animated_covers(self, value: bool) -> None:
@@ -827,7 +827,7 @@ class Settings:
 
     @property
     def likes_tiles_in_groups(self) -> bool:
-        return bool(self._data.get("likes_tiles_in_groups", False))
+        return bool(self._data.get("likes_tiles_in_groups", True))
 
     @likes_tiles_in_groups.setter
     def likes_tiles_in_groups(self, value: bool) -> None:
@@ -855,7 +855,7 @@ class Settings:
 
     @property
     def search_tiles_in_groups(self) -> bool:
-        return bool(self._data.get("search_tiles_in_groups", False))
+        return bool(self._data.get("search_tiles_in_groups", True))
 
     @search_tiles_in_groups.setter
     def search_tiles_in_groups(self, value: bool) -> None:
@@ -863,7 +863,7 @@ class Settings:
 
     @property
     def search_animated_covers(self) -> bool:
-        return bool(self._data.get("search_animated_covers", False))
+        return bool(self._data.get("search_animated_covers", True))
 
     @search_animated_covers.setter
     def search_animated_covers(self, value: bool) -> None:
@@ -905,7 +905,7 @@ class Settings:
 
     @property
     def disk_animated_covers(self) -> bool:
-        return bool(self._data.get("disk_animated_covers", False))
+        return bool(self._data.get("disk_animated_covers", True))
 
     @disk_animated_covers.setter
     def disk_animated_covers(self, value: bool) -> None:
@@ -924,7 +924,7 @@ class Settings:
 
     @property
     def disk_tiles_in_groups(self) -> bool:
-        return bool(self._data.get("disk_tiles_in_groups", False))
+        return bool(self._data.get("disk_tiles_in_groups", True))
 
     @disk_tiles_in_groups.setter
     def disk_tiles_in_groups(self, value: bool) -> None:
