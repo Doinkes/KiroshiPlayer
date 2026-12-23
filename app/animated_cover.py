@@ -74,7 +74,7 @@ def _base_spin_speed(rate: float | None = None) -> float:
 
 
 def trigger_spin_boost(now: float | None = None) -> None:
-    """Быстрая раскрутка при перемотке и плавное затухание за 1.6 с."""
+    """Запускает короткую раскрутку диска (при перемотке трека)."""
     global _spin_boost_started_at, _spin_boost_peak_extra
     start = time.perf_counter() if now is None else float(now)
     target_degrees = SPIN_BOOST_REVOLUTIONS * 360.0
@@ -84,6 +84,13 @@ def trigger_spin_boost(now: float | None = None) -> None:
     _spin_boost_peak_extra = extra_degrees / max(
         _SPIN_BOOST_CURVE_AREA, 1e-6
     )
+
+
+def reset_spin_boost() -> None:
+    """Отменяет незавершённую раскрутку при смене трека."""
+    global _spin_boost_started_at, _spin_boost_peak_extra
+    _spin_boost_started_at = None
+    _spin_boost_peak_extra = 0.0
 
 
 def _spin_boost_shape(elapsed: float) -> float:

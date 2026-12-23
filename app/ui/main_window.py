@@ -59,7 +59,11 @@ from PySide6.QtWidgets import (
 )
 
 from app import autostart
-from app.animated_cover import set_playback_rate, trigger_spin_boost
+from app.animated_cover import (
+    reset_spin_boost,
+    set_playback_rate,
+    trigger_spin_boost,
+)
 from app.bookmarks import empty_string_bookmarks
 from app.config import (
     APP_NAME,
@@ -12895,6 +12899,8 @@ class MainPage(QWidget):
             self.player.toggle()
             return
 
+        # Новый трек не должен подхватывать раскрутку от перемотки старого.
+        reset_spin_boost()
         self._switching = True
         self._restore_generation += 1
         if not background:

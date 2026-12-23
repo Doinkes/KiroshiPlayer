@@ -42,6 +42,7 @@ from app.animated_cover import (
     cover_geometry,
     paint_animated_cover,
     pattern_seed_for,
+    reset_spin_boost,
     spin_degrees_between,
     spin_motion_blur_strength,
     spin_size_speed_scale,
@@ -547,7 +548,8 @@ class CoverView(QWidget):
         return self._spin_angle
 
     def reset_spin_angle(self) -> None:
-        """Сбрасывает угол диска (например, при смене трека в «Орбите»)."""
+        """Сбрасывает угол диска и раскрутку (например, при смене трека)."""
+        reset_spin_boost()
         if self._spin_angle != 0.0:
             self._spin_angle = 0.0
             self.update()
