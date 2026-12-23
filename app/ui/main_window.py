@@ -10583,6 +10583,7 @@ class MainPage(QWidget):
     def _start_artist_only(self, track: Track, artist_id: int) -> None:
         if self._local_orbit_active:
             self._stop_local_orbit()
+        self._clear_orbit_shuffle_session()
         self._seed_play_next = True
         self._wave_seed = track
         self._wave_seed_id = int(track.id)
