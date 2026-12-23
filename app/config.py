@@ -154,6 +154,10 @@ class Settings:
         "local_orbit_track_path": "",
         "local_orbit_position": 0,
         "local_orbit_repeat": "off",
+        "wave_repeat_mode": "off",
+        "likes_repeat_mode": "off",
+        "echo_repeat_mode": "off",
+        "disk_repeat_mode": "off",
         "local_orbit_playing": False,
         "local_orbit_saved_at": 0,
         "last_local_playback": "",
@@ -594,6 +598,46 @@ class Settings:
         mode = value if value in {"off", "track", "folder", "shuffle"} else "off"
         self.set("local_orbit_repeat", mode)
 
+    @staticmethod
+    def _tab_repeat_value(value) -> str:
+        return (
+            str(value)
+            if value in {"off", "track", "folder", "shuffle"}
+            else "off"
+        )
+
+    @property
+    def wave_repeat_mode(self) -> str:
+        return self._tab_repeat_value(self._data.get("wave_repeat_mode"))
+
+    @wave_repeat_mode.setter
+    def wave_repeat_mode(self, value: str) -> None:
+        self.set("wave_repeat_mode", self._tab_repeat_value(value))
+
+    @property
+    def likes_repeat_mode(self) -> str:
+        return self._tab_repeat_value(self._data.get("likes_repeat_mode"))
+
+    @likes_repeat_mode.setter
+    def likes_repeat_mode(self, value: str) -> None:
+        self.set("likes_repeat_mode", self._tab_repeat_value(value))
+
+    @property
+    def echo_repeat_mode(self) -> str:
+        return self._tab_repeat_value(self._data.get("echo_repeat_mode"))
+
+    @echo_repeat_mode.setter
+    def echo_repeat_mode(self, value: str) -> None:
+        self.set("echo_repeat_mode", self._tab_repeat_value(value))
+
+    @property
+    def disk_repeat_mode(self) -> str:
+        return self._tab_repeat_value(self._data.get("disk_repeat_mode"))
+
+    @disk_repeat_mode.setter
+    def disk_repeat_mode(self, value: str) -> None:
+        self.set("disk_repeat_mode", self._tab_repeat_value(value))
+
     @property
     def local_orbit_playing(self) -> bool:
         return bool(self._data.get("local_orbit_playing", False))
@@ -938,6 +982,11 @@ class Settings:
         self._data["local_orbit_folder"] = ""
         self._data["local_orbit_track_path"] = ""
         self._data["local_orbit_position"] = 0
+        self._data["local_orbit_repeat"] = "off"
+        self._data["wave_repeat_mode"] = "off"
+        self._data["likes_repeat_mode"] = "off"
+        self._data["echo_repeat_mode"] = "off"
+        self._data["disk_repeat_mode"] = "off"
         self._data["local_orbit_playing"] = False
         self._data["local_orbit_saved_at"] = 0
         self._data["last_local_playback"] = ""

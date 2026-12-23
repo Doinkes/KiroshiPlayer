@@ -4211,6 +4211,10 @@ class DiskPage(QWidget):
     # ------------------------------------------------------------ navigation
 
     def _save_nav_state(self) -> None:
+        if not getattr(self._settings, "remember_position", True):
+            if getattr(self._settings, "disk_nav", None):
+                self._settings.disk_nav = []
+            return
         data: list[dict] = []
         for item in self._nav_stack:
             kind = item[0]
@@ -4250,6 +4254,12 @@ class DiskPage(QWidget):
         if self._nav_restored:
             return
         self._nav_restored = True
+        if not getattr(self._settings, "remember_position", True):
+            # Без запоминания трека и позиции «Проводник» стартует с корня.
+            self._nav_stack.clear()
+            if getattr(self._settings, "disk_nav", None):
+                self._settings.disk_nav = []
+            return
         saved = self._settings.disk_nav
         if not saved:
             return

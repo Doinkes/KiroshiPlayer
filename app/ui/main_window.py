@@ -5058,6 +5058,15 @@ class MainPage(QWidget):
         self._likes_focused_track_id: int | None = None
         self._disk_focused_track_id: int | None = None
         self._likes_shuffle = False
+        self._likes_repeat = False
+        self._echo_repeat = False
+        self._orbit_link_source: str | None = None
+        self._speed_by_tab = {
+            "wave": 1.0,
+            "likes": 1.0,
+            "echo": 1.0,
+            "disk": 1.0,
+        }
         self._likes_shuffle_pool: list[Track] = []
         self._likes_shuffle_queue: list[Track] = []
         self._likes_shuffle_index = -1
@@ -5700,7 +5709,18 @@ class MainPage(QWidget):
         self._disk_track_index = -1
         self._disk_track_restored = False
         self._disk_user_track = False
+        self._repeat = False
+        self._disk_repeat_mode = "off"
         self._likes_shuffle = False
+        self._likes_repeat = False
+        self._echo_repeat = False
+        self._orbit_link_source = None
+        self._speed_by_tab = {
+            "wave": 1.0,
+            "likes": 1.0,
+            "echo": 1.0,
+            "disk": 1.0,
+        }
         self._likes_shuffle_pool = []
         self._likes_shuffle_queue = []
         self._likes_shuffle_index = -1
@@ -5768,6 +5788,8 @@ class MainPage(QWidget):
         self._startup_same_account = bool(saved_uid) and (
             saved_uid == self._account_uid
         )
+        if same_account and self.settings.remember_position:
+            self._restore_tab_repeat_modes()
         if not same_account:
             fresh_account = True
             self.settings.wave_seed_id = 0
@@ -6044,7 +6066,14 @@ class MainPage(QWidget):
             position = min(position, max(0, duration - 1000))
         self._local_orbit_folder = folder
         self._local_orbit_recursive = settings.local_orbit_recursive
-        self._disk_repeat_mode = settings.local_orbit_repeat
+        restored_repeat = settings.disk_repeat_mode
+        if restored_repeat == "off":
+            restored_repeat = settings.local_orbit_repeat
+        self._disk_repeat_mode = (
+            restored_repeat
+            if restored_repeat in {"off", "track", "folder", "shuffle"}
+            else "off"
+        )
         play = bool(settings.autoplay_on_start)
         if parked and getattr(self, "_disk_track", None) is not None:
             # Закреплённая орбита остаётся доступной, но стартуем с
@@ -6371,6 +6400,12 @@ class MainPage(QWidget):
                     self.radio_page.ensure_player_visible()
             if mode == "likes" and not self._likes_started:
                 self._load_likes(reset=True)
+            sync_repeat = getattr(self, "_sync_repeat_ui_for_mode", None)
+            if callable(sync_repeat):
+                sync_repeat(mode)
+            sync_speed = getattr(self, "_sync_tab_speed_ui", None)
+            if callable(sync_speed):
+                sync_speed(mode)
             self._update_header()
             return
         if mode == "disk":
@@ -6436,6 +6471,12 @@ class MainPage(QWidget):
                 )
             )
             self.radio_page.set_disk_track_active(disk_active)
+            sync_repeat = getattr(self, "_sync_repeat_ui_for_mode", None)
+            if callable(sync_repeat):
+                sync_repeat(mode)
+            sync_speed = getattr(self, "_sync_tab_speed_ui", None)
+            if callable(sync_speed):
+                sync_speed(mode)
             self._update_header()
             return
         if mode == "likes":
@@ -6487,6 +6528,12 @@ class MainPage(QWidget):
             else:
                 self._finish_likes_render()
             self._scan_downloads()
+            sync_repeat = getattr(self, "_sync_repeat_ui_for_mode", None)
+            if callable(sync_repeat):
+                sync_repeat(mode)
+            sync_speed = getattr(self, "_sync_tab_speed_ui", None)
+            if callable(sync_speed):
+                sync_speed(mode)
             return
         if (
             previous not in {"likes", "search"}
@@ -6528,6 +6575,12 @@ class MainPage(QWidget):
             # В «Орбите» плеер виден всегда, даже до запуска трека,
             # чтобы его можно было запустить с этой вкладки.
             self.radio_page.ensure_player_visible()
+        sync_repeat = getattr(self, "_sync_repeat_ui_for_mode", None)
+        if callable(sync_repeat):
+            sync_repeat(mode)
+        sync_speed = getattr(self, "_sync_tab_speed_ui", None)
+        if callable(sync_speed):
+            sync_speed(mode)
         self._update_header()
 
     def _echo_ready(self) -> bool:
@@ -6695,9 +6748,13 @@ class MainPage(QWidget):
         self.radio_page.set_local_repeat_enabled(False)
         self.radio_page.set_speed_locked(False)
         self._clear_track_info()
-        self.radio_page.set_repeat_mode(
-            "track" if self._repeat else "off"
-        )
+        sync_repeat = getattr(self, "_sync_repeat_ui_for_mode", None)
+        if callable(sync_repeat):
+            sync_repeat(getattr(self, "_mode", "wave"))
+        else:
+            self.radio_page.set_repeat_mode(
+                "track" if self._repeat else "off"
+            )
 
     def _restore_saved_disk_track(self) -> None:
         if not self.settings.remember_position:
@@ -6918,7 +6975,13 @@ class MainPage(QWidget):
         self.radio_page.set_format_info("")
         self.radio_page.set_speed_locked(bool(stream_url))
         if stream_url:
-            self._apply_rate(1.0)
+            apply_rate = getattr(self, "_apply_rate", None)
+            if callable(apply_rate):
+                apply_rate(1.0)
+        else:
+            apply_speed = getattr(self, "_apply_speed_for_context", None)
+            if callable(apply_speed):
+                apply_speed("disk")
         self.radio_page.set_duration(duration)
         self.radio_page.set_position(position)
         self.radio_page.set_playing(False)
@@ -7127,18 +7190,25 @@ class MainPage(QWidget):
         self._current = track
         self._clear_track_info()
         self.radio_page.set_local_repeat_enabled(False)
-        if _stars_orbit_attached_for(self):
+        if _stars_orbit_attached_for(self) or bool(
+            getattr(self, "_orbit_link_source", None) == "likes"
+            or getattr(self, "_orbit_shuffle_active", False)
+            or getattr(self, "_orbit_shuffle_pool", None)
+        ):
             self._likes_shuffle = False
             set_shuffle_cycle = getattr(
                 self.radio_page, "set_orbit_shuffle_enabled", None
             )
             if callable(set_shuffle_cycle):
                 set_shuffle_cycle(self._orbit_shuffle_cycle_active())
-            repeat_mode = self._orbit_repeat_mode()
+            orbit_mode = getattr(self, "_orbit_repeat_mode", None)
+            repeat_mode = orbit_mode() if callable(orbit_mode) else "off"
         elif self._likes_shuffle:
             repeat_mode = "shuffle"
         else:
-            repeat_mode = "track" if self._repeat else "off"
+            repeat_mode = (
+                "track" if getattr(self, "_likes_repeat", False) else "off"
+            )
         self.radio_page.set_repeat_mode(repeat_mode)
         self._set_track_ui(track)
         self.radio_page.set_duration(duration)
@@ -7195,6 +7265,11 @@ class MainPage(QWidget):
         self.radio_page.set_position(position)
         self.radio_page.set_playing(False)
         self.radio_page.set_echo_playback(int(track.id), False)
+        self.radio_page.set_local_repeat_enabled(False)
+        self.radio_page.set_orbit_shuffle_enabled(False)
+        self.radio_page.set_repeat_mode(
+            "track" if getattr(self, "_echo_repeat", False) else "off"
+        )
         for page in (
             self.radio_page.echo_tracks,
             self.radio_page.echo_playlist_tracks,
@@ -7293,6 +7368,14 @@ class MainPage(QWidget):
         self.radio_page.set_bitrate("")
         self.radio_page.set_format_info("")
         self.radio_page.set_speed_locked(bool(stream_url))
+        if stream_url:
+            apply_rate = getattr(self, "_apply_rate", None)
+            if callable(apply_rate):
+                apply_rate(1.0)
+        else:
+            apply_speed = getattr(self, "_apply_speed_for_context", None)
+            if callable(apply_speed):
+                apply_speed("local")
         playing = self._player_context == "local" and self.player.is_playing
         self.radio_page.set_duration(self._disk_duration)
         self.radio_page.set_position(self._disk_position)
@@ -9116,6 +9199,260 @@ class MainPage(QWidget):
             return "shuffle"
         return "track" if getattr(self, "_repeat", False) else "off"
 
+    def _likes_repeat_mode(self) -> str:
+        if getattr(self, "_likes_shuffle", False):
+            return "shuffle"
+        return "track" if getattr(self, "_likes_repeat", False) else "off"
+
+    def _echo_repeat_mode(self) -> str:
+        return "track" if getattr(self, "_echo_repeat", False) else "off"
+
+    def _orbit_linked_to_likes(self) -> bool:
+        return bool(
+            getattr(self, "_orbit_link_source", None) == "likes"
+            or getattr(self, "_orbit_shuffle_active", False)
+            or getattr(self, "_orbit_shuffle_pool", None)
+            or getattr(self, "_restore_stars_orbit", False)
+        )
+
+    def _linked_repeat_keys(self, key: str) -> set[str]:
+        linked = {key}
+        if key in {"wave", "disk"} and getattr(
+            self, "_local_orbit_active", False
+        ):
+            linked.update(("wave", "disk"))
+        if key in {"wave", "likes"} and self._orbit_linked_to_likes():
+            linked.update(("wave", "likes"))
+        return linked
+
+    def _sync_likes_repeat_flags(self, mode: str) -> None:
+        self._likes_shuffle = mode == "shuffle"
+        self._likes_repeat = mode == "track"
+
+    @staticmethod
+    def _speed_key_for_mode(mode: str | None) -> str:
+        if mode == "likes":
+            return "likes"
+        if mode == "search":
+            return "echo"
+        if mode == "disk":
+            return "disk"
+        return "wave"
+
+    @staticmethod
+    def _speed_key_for_context(context: str | None) -> str:
+        if context == "likes":
+            return "likes"
+        if context in {"echo", "search"}:
+            return "echo"
+        if context in {"disk", "local"}:
+            return "disk"
+        return "wave"
+
+    def _linked_speed_keys(self, key: str) -> set[str]:
+        linked = {key}
+        if key in {"wave", "disk"} and getattr(
+            self, "_local_orbit_active", False
+        ):
+            linked.update(("wave", "disk"))
+        if key in {"wave", "likes"} and self._orbit_linked_to_likes():
+            linked.update(("wave", "likes"))
+        return linked
+
+    def _audio_speed_key(self) -> str | None:
+        player = getattr(self, "player", None)
+        context = getattr(self, "_player_context", None) or getattr(
+            self, "_audio_context", None
+        )
+        if context is None:
+            return None
+        has_audio = bool(
+            getattr(player, "has_source", False)
+            or getattr(self, "_loading_track_id", None) is not None
+            or getattr(self, "_background_load", False)
+        )
+        if not has_audio:
+            return None
+        return self._speed_key_for_context(context)
+
+    def _set_player_rate_only(self, rate: float) -> None:
+        self.player.set_rate(rate)
+        set_playback_rate(rate)
+
+    def _sync_tab_speed_ui(self, mode: str | None = None) -> None:
+        key = self._speed_key_for_mode(
+            getattr(self, "_mode", "wave") if mode is None else mode
+        )
+        rate = float(
+            getattr(self, "_speed_by_tab", {}).get(key, 1.0)
+        )
+        self.radio_page.set_speed(rate)
+        audio_key = self._audio_speed_key()
+        if audio_key is None or audio_key in self._linked_speed_keys(key):
+            self._set_player_rate_only(rate)
+
+    def _apply_speed_for_context(self, context: str | None) -> float:
+        key = self._speed_key_for_context(context)
+        rate = float(
+            getattr(self, "_speed_by_tab", {}).get(key, 1.0)
+        )
+        self._set_player_rate_only(rate)
+        active_key = self._speed_key_for_mode(
+            getattr(self, "_mode", "wave")
+        )
+        if active_key == key or active_key in self._linked_speed_keys(key):
+            self.radio_page.set_speed(rate)
+        return rate
+
+    def _sync_orbit_speed_from(self, source_mode: str | None) -> None:
+        source_key = self._speed_key_for_mode(source_mode)
+        if source_key in {"likes", "disk"}:
+            speeds = getattr(self, "_speed_by_tab", None)
+            if speeds is not None:
+                speeds["wave"] = speeds.get(source_key, 1.0)
+
+    def _capture_orbit_source(self):
+        mode = getattr(self, "_mode", None)
+        key = self._speed_key_for_mode(mode)
+        if key not in {"likes", "disk"}:
+            return None
+        if key == "likes":
+            if getattr(self, "_likes_shuffle", False):
+                repeat = "shuffle"
+            elif getattr(self, "_likes_repeat", False):
+                repeat = "track"
+            else:
+                repeat = "off"
+        else:
+            repeat = getattr(self, "_disk_repeat_mode", "off")
+        speeds = getattr(self, "_speed_by_tab", None) or {}
+        speed = float(speeds.get(key, 1.0))
+        return key, speed, repeat
+
+    def _apply_orbit_source_sync(
+        self, source, force_mode: str | None = None
+    ) -> None:  # noqa: ANN001
+        if not source:
+            self._orbit_link_source = None
+            persist = getattr(self, "_persist_repeat_modes", None)
+            if callable(persist):
+                persist()
+            return
+        key, speed, repeat = source
+        self._orbit_link_source = key
+        speeds = getattr(self, "_speed_by_tab", None)
+        if speeds is not None:
+            speeds["wave"] = speed
+        if key != "likes":
+            return
+        mode = force_mode or repeat
+        if mode == "shuffle":
+            self._repeat = False
+            self._likes_repeat = False
+            if getattr(self, "offline", False):
+                self._offline_shuffle = True
+                self._orbit_shuffle_active = False
+            else:
+                self._orbit_shuffle_active = True
+            persist = getattr(self, "_persist_repeat_modes", None)
+            if callable(persist):
+                persist()
+            return
+        if mode == "track":
+            self._repeat = True
+            self._likes_repeat = True
+            self._orbit_shuffle_active = False
+            persist = getattr(self, "_persist_repeat_modes", None)
+            if callable(persist):
+                persist()
+            return
+        self._repeat = False
+        self._likes_repeat = False
+        self._orbit_shuffle_active = False
+        persist = getattr(self, "_persist_repeat_modes", None)
+        if callable(persist):
+            persist()
+
+    def _restore_tab_repeat_modes(self) -> None:
+        settings = self.settings
+        wave_mode = settings.wave_repeat_mode
+        self._repeat = wave_mode == "track"
+        if wave_mode == "shuffle" and getattr(self, "offline", False):
+            self._offline_shuffle = True
+        likes_mode = settings.likes_repeat_mode
+        self._likes_repeat = likes_mode == "track"
+        self._likes_shuffle = likes_mode == "shuffle"
+        self._echo_repeat = settings.echo_repeat_mode == "track"
+        disk_mode = settings.disk_repeat_mode
+        if disk_mode == "off":
+            local_mode = settings.local_orbit_repeat
+            if local_mode in {"track", "folder", "shuffle"}:
+                disk_mode = local_mode
+        if disk_mode in {"off", "track", "folder", "shuffle"}:
+            self._disk_repeat_mode = disk_mode
+
+    def _persist_repeat_modes(self) -> None:
+        settings = getattr(self, "settings", None)
+        if settings is None or not getattr(
+            settings, "remember_position", False
+        ):
+            return
+        try:
+            linked_likes = self._orbit_linked_to_likes()
+            orbit_mode = self._orbit_repeat_mode()
+            wave_mode = (
+                "off"
+                if orbit_mode == "shuffle" and linked_likes
+                else orbit_mode
+            )
+            settings.wave_repeat_mode = wave_mode
+            settings.likes_repeat_mode = (
+                orbit_mode if linked_likes else self._likes_repeat_mode()
+            )
+            settings.echo_repeat_mode = self._echo_repeat_mode()
+            settings.disk_repeat_mode = self._disk_repeat_mode
+            settings.local_orbit_repeat = self._disk_repeat_mode
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _sync_repeat_ui_for_mode(self, mode: str | None = None) -> None:
+        mode = getattr(self, "_mode", "wave") if mode is None else mode
+        radio = self.radio_page
+        if mode == "disk":
+            radio.set_local_repeat_enabled(True)
+            radio.set_orbit_shuffle_enabled(False)
+            radio.set_repeat_mode(self._disk_repeat_mode)
+            return
+        if mode == "wave":
+            if getattr(self, "_local_orbit_active", False):
+                radio.set_local_repeat_enabled(True)
+                radio.set_orbit_shuffle_enabled(False)
+                radio.set_repeat_mode(self._disk_repeat_mode)
+            else:
+                self._sync_orbit_repeat_ui()
+            return
+        if mode == "likes":
+            radio.set_local_repeat_enabled(False)
+            radio.set_orbit_shuffle_enabled(
+                self._orbit_shuffle_cycle_active()
+            )
+            if self._orbit_linked_to_likes():
+                repeat_mode = self._orbit_repeat_mode()
+            else:
+                repeat_mode = self._likes_repeat_mode()
+            radio.set_repeat_mode(repeat_mode)
+            return
+        if mode == "search":
+            radio.set_local_repeat_enabled(False)
+            radio.set_orbit_shuffle_enabled(False)
+            radio.set_repeat_mode(self._echo_repeat_mode())
+            return
+        radio.set_local_repeat_enabled(False)
+        radio.set_orbit_shuffle_enabled(self._orbit_shuffle_cycle_active())
+        radio.set_repeat_mode(
+            "track" if getattr(self, "_repeat", False) else "off"
+        )
+
     def _local_orbit_in_use(self) -> bool:
         return bool(
             getattr(self, "_local_orbit_active", False)
@@ -9143,6 +9480,7 @@ class MainPage(QWidget):
         self._likes_shuffle_queue = []
         self._likes_shuffle_index = -1
         self._repeat = False
+        self._orbit_link_source = None
         settings = getattr(self, "settings", None)
         if settings is not None:
             try:
@@ -9993,6 +10331,7 @@ class MainPage(QWidget):
         if self._local_orbit_active:
             self._stop_local_orbit()
         self._clear_orbit_shuffle_session()
+        self._orbit_link_source = None
         self._sync_orbit_repeat_ui()
         self._restore_track_id = 0
         self._restore_position = 0
@@ -10134,10 +10473,15 @@ class MainPage(QWidget):
                 else "В «Звёздах» нет треков для орбиты"
             )
             return
+        capture = getattr(self, "_capture_orbit_source", None)
+        source = capture() if callable(capture) else None
         if self.offline:
-            self._start_offline_orbit_shuffle(tracks)
+            self._start_offline_orbit_shuffle(tracks, source=source)
             return
         self._clear_orbit_shuffle_session()
+        apply_source = getattr(self, "_apply_orbit_source_sync", None)
+        if callable(apply_source):
+            apply_source(source, force_mode="shuffle")
         self._offline_shuffle = False
         self._orbit_shuffle_active = True
         self._orbit_shuffle_pool = list(tracks)
@@ -10175,7 +10519,9 @@ class MainPage(QWidget):
         self._sync_orbit_repeat_ui()
         self._toast("Орбита перемешана")
 
-    def _start_offline_orbit_shuffle(self, tracks) -> None:  # noqa: ANN001
+    def _start_offline_orbit_shuffle(
+        self, tracks, source=None
+    ) -> None:  # noqa: ANN001
         pool = list(getattr(self, "_offline_pool", None) or []) or list(
             tracks or []
         )
@@ -10184,6 +10530,12 @@ class MainPage(QWidget):
             return
         self._offline_pool = list(pool)
         self._clear_orbit_shuffle_session()
+        if source is None:
+            capture = getattr(self, "_capture_orbit_source", None)
+            source = capture() if callable(capture) else None
+        apply_source = getattr(self, "_apply_orbit_source_sync", None)
+        if callable(apply_source):
+            apply_source(source, force_mode="shuffle")
         self._offline_shuffle = True
         self._offline_queue = self._shuffled_offline()
         self._offline_index = 0
@@ -10339,9 +10691,14 @@ class MainPage(QWidget):
         station: str | None = None,
         display_title: str | None = None,
     ) -> None:
+        capture = getattr(self, "_capture_orbit_source", None)
+        source = capture() if callable(capture) else None
         if self._local_orbit_active:
             self._stop_local_orbit()
         self._clear_orbit_shuffle_session()
+        apply_source = getattr(self, "_apply_orbit_source_sync", None)
+        if callable(apply_source):
+            apply_source(source)
         self._seed_play_next = play_next
         self._wave_seed = track
         self._wave_seed_id = int(track.id)
@@ -10519,9 +10876,14 @@ class MainPage(QWidget):
         self._start_artist_only(track, artist_id)
 
     def _start_artist_only(self, track: Track, artist_id: int) -> None:
+        capture = getattr(self, "_capture_orbit_source", None)
+        source = capture() if callable(capture) else None
         if self._local_orbit_active:
             self._stop_local_orbit()
         self._clear_orbit_shuffle_session()
+        apply_source = getattr(self, "_apply_orbit_source_sync", None)
+        if callable(apply_source):
+            apply_source(source)
         self._seed_play_next = True
         self._wave_seed = track
         self._wave_seed_id = int(track.id)
@@ -11058,7 +11420,6 @@ class MainPage(QWidget):
                 if mode in {"off", "track", "folder", "shuffle"}
                 else "off"
             )
-            self._repeat = False
             self._disk_shuffle_queue = []
             self._disk_shuffle_index = -1
             self._disk_shuffle_signature = ()
@@ -11075,10 +11436,19 @@ class MainPage(QWidget):
                     "shuffle": "Перемешивание папки включено",
                 }[self._disk_repeat_mode]
             )
+            persist = getattr(self, "_persist_repeat_modes", None)
+            if callable(persist):
+                persist()
             return
         mode_name = getattr(self, "_mode", None)
+        orbit_linked = bool(
+            getattr(self, "_orbit_link_source", None) == "likes"
+            or getattr(self, "_orbit_shuffle_active", False)
+            or getattr(self, "_orbit_shuffle_pool", None)
+        )
         orbit_context = mode_name == "wave" or (
-            mode_name == "likes" and _stars_orbit_attached_for(self)
+            mode_name == "likes"
+            and (_stars_orbit_attached_for(self) or orbit_linked)
         )
         if orbit_context:
             offline = bool(getattr(self, "offline", False))
@@ -11089,6 +11459,7 @@ class MainPage(QWidget):
             )
             self._repeat = mode == "track"
             self._likes_shuffle = False
+            self._likes_repeat = mode == "track"
             if offline:
                 self._offline_shuffle = mode == "shuffle"
                 self._orbit_shuffle_active = False
@@ -11174,20 +11545,50 @@ class MainPage(QWidget):
                 self._toast("Повтор трека включён")
             else:
                 self._toast("Повтор трека выключен")
+            persist = getattr(self, "_persist_repeat_modes", None)
+            if callable(persist):
+                persist()
             return
-        self._likes_shuffle = mode == "shuffle"
+        if mode_name == "search":
+            self._echo_repeat = mode == "track"
+            self._toast(
+                "Повтор трека включён"
+                if self._echo_repeat
+                else "Повтор трека выключен"
+            )
+            persist = getattr(self, "_persist_repeat_modes", None)
+            if callable(persist):
+                persist()
+            return
+        if mode_name == "likes" or mode_name is None:
+            self._likes_shuffle = mode == "shuffle"
+            self._likes_repeat = mode == "track"
+            if mode_name is None:
+                self._repeat = False
+            if self._likes_shuffle:
+                self._likes_shuffle_pool = []
+                self._likes_shuffle_queue = []
+                self._likes_shuffle_index = -1
+                self._toast("Перемешивание «Звёзд» включено")
+            else:
+                self._toast(
+                    "Повтор трека включён"
+                    if self._likes_repeat
+                    else "Повтор трека выключен"
+                )
+            persist = getattr(self, "_persist_repeat_modes", None)
+            if callable(persist):
+                persist()
+            return
         self._repeat = mode == "track"
-        if self._likes_shuffle:
-            self._likes_shuffle_pool = []
-            self._likes_shuffle_queue = []
-            self._likes_shuffle_index = -1
-            self._toast("Перемешивание «Звёзд» включено")
-            return
         self._toast(
             "Повтор трека включён"
             if self._repeat
             else "Повтор трека выключен"
         )
+        persist = getattr(self, "_persist_repeat_modes", None)
+        if callable(persist):
+            persist()
 
     def _on_track_finished(self) -> None:
         if _audio_context_visible_for(self):
@@ -11217,12 +11618,19 @@ class MainPage(QWidget):
         ):
             self._disk_repeat_play()
             return
-        if self._repeat:
+        context = self._play_context
+        if context == "likes":
+            repeat_current = bool(getattr(self, "_likes_repeat", False))
+        elif context == "echo":
+            repeat_current = bool(getattr(self, "_echo_repeat", False))
+        else:
+            repeat_current = bool(self._repeat)
+        if repeat_current:
             self._note_finished()
             orbit_in_likes = _shuffle_in_likes_view_for(self)
             self._play_track(
                 self._current,
-                context="wave" if orbit_in_likes else self._play_context,
+                context="wave" if orbit_in_likes else context,
                 force=True,
                 background=orbit_in_likes,
             )
@@ -11671,7 +12079,13 @@ class MainPage(QWidget):
         self.radio_page.set_format_info("")
         self.radio_page.set_speed_locked(bool(stream_url))
         if stream_url:
-            self._apply_rate(1.0)
+            apply_rate = getattr(self, "_apply_rate", None)
+            if callable(apply_rate):
+                apply_rate(1.0)
+        else:
+            apply_speed = getattr(self, "_apply_speed_for_context", None)
+            if callable(apply_speed):
+                apply_speed("disk")
         self.radio_page.set_duration(self._disk_duration)
         self.radio_page.set_position(self._disk_position)
         self._apply_position_ui(self._disk_duration, self._disk_position)
@@ -11735,6 +12149,9 @@ class MainPage(QWidget):
         self._disk_shuffle_index = -1
         self._disk_shuffle_signature = ()
         self.radio_page.set_repeat_mode("shuffle")
+        persist = getattr(self, "_persist_repeat_modes", None)
+        if callable(persist):
+            persist()
         self._start_local_orbit(tracks, start_track=random.choice(tracks))
         word = _plural(len(tracks), "трек", "трека", "треков")
         self._toast(f"Перемешано в орбите · {len(tracks)} {word}")
@@ -11822,6 +12239,10 @@ class MainPage(QWidget):
         if self._local_orbit_index < 0:
             self._local_orbit_index = 0
         self._local_orbit_active = True
+        self._orbit_link_source = "disk"
+        speeds = getattr(self, "_speed_by_tab", None)
+        if speeds is not None:
+            speeds["wave"] = speeds.get("disk", 1.0)
         self.disk_page.set_play_state(False)
         if self._mode != "wave":
             self.switch_mode("wave", preserve=resume)
@@ -11926,7 +12347,13 @@ class MainPage(QWidget):
             )
         self.radio_page.set_speed_locked(bool(stream_url))
         if stream_url:
-            self._apply_rate(1.0)
+            apply_rate = getattr(self, "_apply_rate", None)
+            if callable(apply_rate):
+                apply_rate(1.0)
+        else:
+            apply_speed = getattr(self, "_apply_speed_for_context", None)
+            if callable(apply_speed):
+                apply_speed("local")
         self.radio_page.set_duration(self._local_duration)
         self.radio_page.set_position(self._local_position)
         self._apply_position_ui(
@@ -12215,6 +12642,8 @@ class MainPage(QWidget):
             self.player.stop()
             self._player_context = None
         self._local_orbit_active = False
+        if getattr(self, "_orbit_link_source", None) == "disk":
+            self._orbit_link_source = None
         self._local_orbit_folder = None
         self._local_orbit_recursive = False
         self._local_track = None
@@ -12234,6 +12663,9 @@ class MainPage(QWidget):
         self._disk_shuffle_index = -1
         self._disk_shuffle_signature = ()
         self._clear_saved_local_orbit()
+        persist = getattr(self, "_persist_repeat_modes", None)
+        if callable(persist):
+            persist()
         if self._play_context == "local":
             self._play_context = None
         self.radio_page.set_local_orbit(False)
@@ -12344,6 +12776,14 @@ class MainPage(QWidget):
         self.radio_page.set_bitrate("")
         self.radio_page.set_format_info("")
         self.radio_page.set_speed_locked(bool(stream_url))
+        if stream_url:
+            apply_rate = getattr(self, "_apply_rate", None)
+            if callable(apply_rate):
+                apply_rate(1.0)
+        else:
+            apply_speed = getattr(self, "_apply_speed_for_context", None)
+            if callable(apply_speed):
+                apply_speed("local")
         playing = (
             self._player_context == "local" and self.player.is_playing
         )
@@ -12387,6 +12827,9 @@ class MainPage(QWidget):
             )
         if target is None:
             target = self._play_context
+        apply_speed = getattr(self, "_apply_speed_for_context", None)
+        if callable(apply_speed):
+            apply_speed(target)
         if not background:
             self.radio_page.set_speed_locked(False)
             self.radio_page.set_local_repeat_enabled(False)
@@ -12395,10 +12838,26 @@ class MainPage(QWidget):
             )
             if callable(set_shuffle_cycle):
                 set_shuffle_cycle(self._orbit_shuffle_cycle_active())
-            if target == "likes" and self._likes_shuffle:
-                repeat_mode = "shuffle"
+            if target == "likes":
+                if getattr(self, "_orbit_link_source", None) == "likes" or (
+                    getattr(self, "_orbit_shuffle_active", False)
+                    or getattr(self, "_orbit_shuffle_pool", None)
+                ):
+                    repeat_mode = self._orbit_repeat_mode()
+                elif getattr(self, "_likes_shuffle", False):
+                    repeat_mode = "shuffle"
+                elif getattr(self, "_likes_repeat", False):
+                    repeat_mode = "track"
+                else:
+                    repeat_mode = "off"
             elif target == "wave":
                 repeat_mode = self._orbit_repeat_mode()
+            elif target == "echo":
+                repeat_mode = (
+                    "track"
+                    if getattr(self, "_echo_repeat", False)
+                    else "off"
+                )
             elif self._repeat:
                 repeat_mode = "track"
             else:
@@ -12811,6 +13270,9 @@ class MainPage(QWidget):
             self._pending_seek = 0
             self._player_context = self._audio_context
             self._audio_track = track
+            apply_speed = getattr(self, "_apply_speed_for_context", None)
+            if callable(apply_speed):
+                apply_speed(self._audio_context)
             if kind == "url":
                 self.player.play_url(url, seek_to)
             else:
@@ -12883,6 +13345,9 @@ class MainPage(QWidget):
         seek_to = self._pending_seek
         self._pending_seek = 0
         self._player_context = self._play_context
+        apply_speed = getattr(self, "_apply_speed_for_context", None)
+        if callable(apply_speed):
+            apply_speed(self._play_context)
         if kind == "url":
             self.player.play_url(url, seek_to)
         else:
@@ -15662,7 +16127,18 @@ class MainPage(QWidget):
         self._play_track(track, force=True, start_at=position)
 
     def _speed_changed(self, rate: float) -> None:
-        self._apply_rate(rate)
+        rate = max(0.5, min(1.5, round(float(rate), 2)))
+        speeds = getattr(self, "_speed_by_tab", None)
+        if speeds is None:
+            self._apply_rate(rate)
+            return
+        key = self._speed_key_for_mode(getattr(self, "_mode", "wave"))
+        linked = self._linked_speed_keys(key)
+        for tab_key in linked:
+            speeds[tab_key] = rate
+        audio_key = self._audio_speed_key()
+        if audio_key is None or audio_key in linked:
+            self._apply_rate(rate)
 
     def _apply_rate(self, rate: float) -> None:
         self.player.set_rate(rate)
