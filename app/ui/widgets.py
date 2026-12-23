@@ -643,11 +643,11 @@ class RoundButton(QToolButton):
         elif self._style == "cover_menu":
             border = None
             if not enabled:
-                background = QColor(80, 80, 90, 32)
+                background = QColor(0, 0, 0, 70)
                 icon = QColor("#B8B8C0")
             else:
                 background = QColor(
-                    96, 96, 108, 70 if (hover or down) else 45
+                    0, 0, 0, 135 if (hover or down) else 100
                 )
                 icon = QColor("#FFFFFF")
         elif self._style == "overlay":
