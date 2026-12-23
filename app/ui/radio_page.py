@@ -2735,6 +2735,7 @@ class RadioPage(QWidget):
             action.triggered.connect(self.albumDownloadRequested.emit)
             return menu
         overlay = getattr(self, "likes_overlay", None)
+        stars_online = self._active_tab == "likes" and not offline
         album = menu.addAction("К альбому")
         album.setEnabled(
             self._track is not None
@@ -2760,8 +2761,11 @@ class RadioPage(QWidget):
         )
         menu.addSeparator()
         if (
-            overlay is None or not overlay.isVisible()
-        ) and not self._album_visible and not self._albums_visible:
+            not stars_online
+            and (overlay is None or not overlay.isVisible())
+            and not self._album_visible
+            and not self._albums_visible
+        ):
             refresh = menu.addAction("Обновить орбиту")
             refresh.triggered.connect(self.waveRefreshRequested.emit)
         artist_only = menu.addAction("Только этот исполнитель")
@@ -2781,9 +2785,8 @@ class RadioPage(QWidget):
         seed = menu.addAction("Орбита по треку")
         seed.setEnabled(self._track is not None and not offline)
         seed.triggered.connect(self.seedWaveRequested.emit)
-        if self._active_tab == "likes" and not offline:
-            shuffle = menu.addAction("Перемешать в орбите")
-            shuffle.triggered.connect(self.orbitShuffleRequested.emit)
+        if stars_online:
+            menu.addSeparator()
         pin = menu.addAction("Закрепить орбиту")
         pin.setEnabled(self._track is not None and not offline)
         pin.triggered.connect(self.pinWaveRequested.emit)
@@ -2799,12 +2802,16 @@ class RadioPage(QWidget):
             and not offline
         )
         download.triggered.connect(self.downloadRequested.emit)
-        if overlay is not None and overlay.isVisible():
-            download_all = menu.addAction("Скачать всё")
+        if stars_online or (overlay is not None and overlay.isVisible()):
+            download_all = menu.addAction(
+                "Скачать все треки" if stars_online else "Скачать всё"
+            )
             download_all.setEnabled(
                 not self._all_likes_downloaded and not offline
             )
-            download_all.triggered.connect(self.downloadAllRequested.emit)
+            download_all.triggered.connect(
+                self.downloadAllRequested.emit
+            )
         return menu
 
     def _show_more_menu(self) -> None:
