@@ -64,6 +64,53 @@ from app.service import Track, format_duration, track_meta, track_title
 from app.ui.theme import is_light, restyle
 
 
+class ElidedLabel(QLabel):
+    """Однострочный текст с многоточием и полным текстом в подсказке."""
+
+    def __init__(
+        self, text: str = "", parent: QWidget | None = None
+    ) -> None:
+        super().__init__("", parent)
+        self._full_text = ""
+        self.setWordWrap(False)
+        self.setMinimumWidth(0)
+        self.setText(text)
+
+    def setText(self, text: str) -> None:  # noqa: N802
+        self._full_text = text or ""
+        self.setToolTip(self._full_text)
+        self._apply_elide()
+
+    def full_text(self) -> str:
+        return self._full_text
+
+    def _apply_elide(self) -> None:
+        width = self.width()
+        if width <= 0:
+            super().setText(self._full_text)
+            return
+        super().setText(
+            self.fontMetrics().elidedText(
+                self._full_text,
+                Qt.TextElideMode.ElideRight,
+                width,
+            )
+        )
+
+    def resizeEvent(self, event) -> None:  # noqa: N802, ANN001
+        super().resizeEvent(event)
+        self._apply_elide()
+
+    def changeEvent(self, event) -> None:  # noqa: N802, ANN001
+        super().changeEvent(event)
+        if event.type() in (
+            QEvent.Type.FontChange,
+            QEvent.Type.StyleChange,
+            QEvent.Type.Polish,
+        ):
+            self._apply_elide()
+
+
 def confirm_action(
     parent: QWidget | None,
     title: str,
@@ -2421,14 +2468,14 @@ class TrackRow(QWidget):
         text_box.setContentsMargins(0, 0, 0, 0)
         text_box.setSpacing(3 if large else 2)
 
-        self.title_label = QLabel(track_title(track), self)
+        self.title_label = ElidedLabel(track_title(track), self)
         self.title_label.setObjectName("trackTitle")
         self.title_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.title_label.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
         if show_number:
             self.title_label.setProperty("flat", "true")
 
-        self.meta_label = QLabel(track_meta(track), self)
+        self.meta_label = ElidedLabel(track_meta(track), self)
         self.meta_label.setObjectName("trackMeta")
         self.meta_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         if not show_meta:

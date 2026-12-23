@@ -96,7 +96,7 @@ from app.service import (
 )
 from app.tray_hook import TrayWheelHook, monitor_physical_rects
 from app.ui.auth import AuthPage
-from app.ui.disk_page import DiskPage, ElidedLabel
+from app.ui.disk_page import DiskPage
 from app.ui.login import WebLoginPage
 from app.ui.radio_page import TILE_MAX, RadioPage
 from app.ui.theme import (
@@ -110,6 +110,7 @@ from app.ui.widgets import (
     LAZY_TILE_MAX,
     LAZY_TILE_MIN,
     LAZY_TILE_TARGET,
+    ElidedLabel,
     EmptyState,
     LazyTileGrid,
     LocalSearchBar,
@@ -17027,7 +17028,7 @@ class MainWindow(QMainWindow):
         self.stack.setCurrentWidget(self.login_page)
 
     def _on_login_cancelled(self) -> None:
-        self.login_page.reset()
+        self.login_page.stop()
         self.auth_page.set_busy(False)
         self.auth_page.set_error("")
         if self._main_started:

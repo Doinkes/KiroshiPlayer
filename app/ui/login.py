@@ -145,7 +145,7 @@ class WebLoginPage(QWidget):
     def token(self) -> str | None:
         return self._token
 
-    def reset(self) -> None:
+    def _clear_state(self) -> int:
         self._poll_timer.stop()
         self._poll_busy = False
         self._busy = False
@@ -154,14 +154,22 @@ class WebLoginPage(QWidget):
         self.profile = None
         self._device_code = ""
         self._user_code = ""
+        self._verification_url = "https://ya.ru/device"
         self._deadline = 0.0
         self._reset_token += 1
-        token = self._reset_token
         self.code_label.setText("—")
         self.error_label.hide()
         self.retry_button.hide()
         self.status_label.setText("Получаем код…")
         self.set_buttons_enabled(False)
+        return self._reset_token
+
+    def stop(self) -> None:
+        """Останавливает вход без запроса нового кода (уход с экрана)."""
+        self._clear_state()
+
+    def reset(self) -> None:
+        token = self._clear_state()
         run_task(
             self._service.request_device_code,
             on_done=lambda result: self._on_device_code(result, token),

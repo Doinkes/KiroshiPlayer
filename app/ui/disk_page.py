@@ -48,6 +48,7 @@ from app.disk_music import (
 )
 from app.ui.theme import is_light, restyle
 from app.ui.widgets import (
+    ElidedLabel,
     LocalSearchBar,
     PlayingBars,
     RoundButton,
@@ -133,44 +134,6 @@ def _artist_key(track: DiskTrack) -> str:
         else "Неизвестный исполнитель"
     )
     return artist.casefold()
-
-
-class ElidedLabel(QLabel):
-    """Однострочный текст с многоточием и полным текстом в подсказке."""
-
-    def __init__(
-        self, text: str = "", parent: QWidget | None = None
-    ) -> None:
-        super().__init__("", parent)
-        self._full_text = ""
-        self.setWordWrap(False)
-        self.setMinimumWidth(0)
-        self.setText(text)
-
-    def setText(self, text: str) -> None:  # noqa: N802
-        self._full_text = text or ""
-        self.setToolTip(self._full_text)
-        self._apply_elide()
-
-    def full_text(self) -> str:
-        return self._full_text
-
-    def _apply_elide(self) -> None:
-        width = self.width()
-        if width <= 0:
-            super().setText(self._full_text)
-            return
-        super().setText(
-            self.fontMetrics().elidedText(
-                self._full_text,
-                Qt.TextElideMode.ElideRight,
-                width,
-            )
-        )
-
-    def resizeEvent(self, event) -> None:  # noqa: N802, ANN001
-        super().resizeEvent(event)
-        self._apply_elide()
 
 
 @dataclass(slots=True)
