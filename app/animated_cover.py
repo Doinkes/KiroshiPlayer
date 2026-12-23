@@ -19,6 +19,7 @@ from PySide6.QtGui import (
     QBrush,
     QColor,
     QConicalGradient,
+    QImage,
     QLinearGradient,
     QPainter,
     QPainterPath,
@@ -1066,6 +1067,48 @@ def animated_overlay(mode: str, side: float, dpr: float) -> QPixmap:
     return pixmap
 
 
+ART_SUPERSAMPLE_MAX = 3
+ART_SUPERSAMPLE_CANVAS_LIMIT = 1600
+
+
+def art_supersample_factor(
+    side: float, dpr: float = 1.0, motion_blur: float = 0.0
+) -> int:
+    """Кратность суперсэмплинга вращающейся печати диска.
+
+    Поворот ``QPixmap`` силами Qt идёт билинейной передискретизацией в
+    один проход, поэтому на произвольном угле печать мылится. Рисуем
+    печать в увеличенном холсте и уменьшаем с усреднением: сглаживание
+    поворота остаётся, а резкость сохраняется. При смазе движения
+    (много проходов подряд) суперсэмплинг выключаем.
+    """
+    if motion_blur > 0.02:
+        return 1
+    try:
+        physical = max(1.0, float(side) * max(1.0, float(dpr)))
+    except (TypeError, ValueError):
+        return 1
+    factor = int(ART_SUPERSAMPLE_CANVAS_LIMIT // physical)
+    return max(1, min(ART_SUPERSAMPLE_MAX, factor))
+
+
+def _paint_disc_art_source(
+    painter: QPainter,
+    radius: float,
+    source: QPixmap | None,
+    src: QRectF,
+    pattern_seed: int | None,
+) -> None:
+    if source is not None and not source.isNull():
+        painter.drawPixmap(
+            QRectF(-radius, -radius, radius * 2.0, radius * 2.0),
+            source,
+            src,
+        )
+    else:
+        _paint_disc_pattern(painter, radius, int(pattern_seed or 0))
+
+
 def paint_animated_cover(
     painter: QPainter,
     width: float,
@@ -1076,6 +1119,7 @@ def paint_animated_cover(
     overlay: QPixmap,
     pattern_seed: int | None = None,
     motion_blur: float = 0.0,
+    supersample: int = 1,
 ) -> None:
     """Рисует диск (с печатью, узором или пустой) и накладывает
     статичный слой."""
@@ -1084,73 +1128,112 @@ def paint_animated_cover(
     offset_y = (float(height) - side) / 2.0
     scale = side / SCALE
     cx, cy, radius = cover_geometry(mode)
-
-    painter.save()
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-    painter.translate(offset_x, offset_y)
-    painter.scale(scale, scale)
-
     art_ring = _ring_path(cx, cy, radius * R_ART_OUT, radius * R_ART_IN)
     has_art = (
         (source is not None and not source.isNull())
         or pattern_seed is not None
     )
-    if has_art:
-        sw = float(source.width()) if source is not None else 0.0
-        sh = float(source.height()) if source is not None else 0.0
-        side_src = min(sw, sh)
-        src = QRectF(
-            (sw - side_src) / 2.0,
-            (sh - side_src) / 2.0,
-            side_src,
-            side_src,
-        )
-        blur = max(0.0, min(1.0, float(motion_blur)))
-        trail = MOTION_BLUR_TRAIL_DEG * blur
-        samples = (
-            MOTION_BLUR_SAMPLES if blur > 0.02 and trail > 0.5 else 1
-        )
+    blur = max(0.0, min(1.0, float(motion_blur)))
+    trail = MOTION_BLUR_TRAIL_DEG * blur
+    samples = MOTION_BLUR_SAMPLES if blur > 0.02 and trail > 0.5 else 1
+    try:
+        ss = max(1, int(supersample))
+    except (TypeError, ValueError):
+        ss = 1
+    if samples > 1:
+        ss = 1
 
-        def paint_art(rotation: float) -> None:
-            if source is not None and not source.isNull():
-                painter.drawPixmap(
-                    QRectF(-radius, -radius, radius * 2.0, radius * 2.0),
-                    source,
-                    src,
-                )
-            else:
-                _paint_disc_pattern(
-                    painter, radius, int(pattern_seed or 0)
-                )
+    sw = float(source.width()) if source is not None else 0.0
+    sh = float(source.height()) if source is not None else 0.0
+    side_src = min(sw, sh)
+    src = QRectF(
+        (sw - side_src) / 2.0,
+        (sh - side_src) / 2.0,
+        side_src,
+        side_src,
+    )
 
+    if has_art and ss > 1:
+        dpr = 1.0
+        device = painter.device()
+        if device is not None:
+            try:
+                dpr = max(1.0, float(device.devicePixelRatioF()))
+            except (TypeError, ValueError, AttributeError):
+                dpr = 1.0
+        px = max(1, int(round(side * dpr * ss)))
+        canvas = QImage(px, px, QImage.Format.Format_ARGB32_Premultiplied)
+        canvas.fill(Qt.GlobalColor.transparent)
+        canvas_painter = QPainter(canvas)
+        canvas_painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        canvas_painter.setRenderHint(
+            QPainter.RenderHint.SmoothPixmapTransform, True
+        )
+        canvas_painter.scale(px / SCALE, px / SCALE)
+        canvas_painter.save()
+        canvas_painter.setClipPath(art_ring, Qt.ClipOperation.IntersectClip)
+        canvas_painter.translate(cx, cy)
+        canvas_painter.rotate(angle)
+        _paint_disc_art_source(
+            canvas_painter, radius, source, src, pattern_seed
+        )
+        canvas_painter.restore()
+        canvas_painter.end()
+        target_px = max(1, int(round(side * dpr)))
+        if px != target_px:
+            canvas = canvas.scaled(
+                target_px,
+                target_px,
+                Qt.AspectRatioMode.IgnoreAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
         painter.save()
-        painter.setClipPath(art_ring, Qt.ClipOperation.IntersectClip)
-        if samples <= 1:
-            painter.translate(cx, cy)
-            painter.rotate(angle)
-            paint_art(angle)
-        else:
-            # Смаз движения: усредняем несколько положений печати вдоль
-            # дуги следа. Каждый следующий слой рисуется с весом w_i,
-            # чтобы итог оставался непрозрачным и гладким.
-            cumulative = 0.0
-            for index in range(samples):
-                x = index / (samples - 1)
-                weight = 0.18 + 0.82 * (x ** 1.4)
-                cumulative += weight
-                sample_angle = angle - trail * (1.0 - x)
-                painter.save()
-                painter.setOpacity(weight / cumulative)
-                painter.translate(cx, cy)
-                painter.rotate(sample_angle)
-                paint_art(sample_angle)
-                painter.restore()
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        painter.drawImage(
+            QRectF(offset_x, offset_y, side, side),
+            canvas,
+            QRectF(0, 0, target_px, target_px),
+        )
         painter.restore()
     else:
-        _paint_blank_disc_art(painter, cx, cy, radius)
-
-    painter.restore()
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(
+            QPainter.RenderHint.SmoothPixmapTransform, True
+        )
+        painter.translate(offset_x, offset_y)
+        painter.scale(scale, scale)
+        if has_art:
+            painter.save()
+            painter.setClipPath(art_ring, Qt.ClipOperation.IntersectClip)
+            if samples <= 1:
+                painter.translate(cx, cy)
+                painter.rotate(angle)
+                _paint_disc_art_source(
+                    painter, radius, source, src, pattern_seed
+                )
+            else:
+                # Смаз движения: усредняем несколько положений печати вдоль
+                # дуги следа. Каждый следующий слой рисуется с весом w_i,
+                # чтобы итог оставался непрозрачным и гладким.
+                cumulative = 0.0
+                for index in range(samples):
+                    x = index / (samples - 1)
+                    weight = 0.18 + 0.82 * (x ** 1.4)
+                    cumulative += weight
+                    sample_angle = angle - trail * (1.0 - x)
+                    painter.save()
+                    painter.setOpacity(weight / cumulative)
+                    painter.translate(cx, cy)
+                    painter.rotate(sample_angle)
+                    _paint_disc_art_source(
+                        painter, radius, source, src, pattern_seed
+                    )
+                    painter.restore()
+            painter.restore()
+        else:
+            _paint_blank_disc_art(painter, cx, cy, radius)
+        painter.restore()
 
     painter.save()
     painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)

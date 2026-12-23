@@ -39,6 +39,7 @@ from app.animated_cover import (
     COVER_MODE_DISC,
     SCALE,
     animated_overlay,
+    art_supersample_factor,
     cover_geometry,
     paint_animated_cover,
     pattern_seed_for,
@@ -635,8 +636,10 @@ class CoverView(QWidget):
         self._spin_timer.stop()
         super().hideEvent(event)
 
-    def _disc_source_for_size(self, source: QPixmap) -> QPixmap:
-        """Уменьшает исходник печати ровно под физический размер диска."""
+    def _disc_source_for_size(
+        self, source: QPixmap, supersample: int = 1
+    ) -> QPixmap:
+        """Уменьшает исходник печати под физический размер диска."""
         mode = self._animated_mode
         if mode is None:
             return source
@@ -644,7 +647,15 @@ class CoverView(QWidget):
         side = max(1.0, min(float(self.width()), float(self.height())))
         radius = cover_geometry(mode)[2]
         target_px = max(
-            16, int(round(side * dpr * (2.0 * radius / SCALE)))
+            16,
+            int(
+                round(
+                    side
+                    * dpr
+                    * (2.0 * radius / SCALE)
+                    * max(1, int(supersample))
+                )
+            ),
         )
         key = (source.cacheKey(), target_px)
         if (
@@ -691,8 +702,14 @@ class CoverView(QWidget):
         pattern_seed: int | None = None
         if source is None and not url:
             pattern_seed = pattern_seed_for(self._key or "disc")
+        blur = self._motion_blur_strength()
+        supersample = art_supersample_factor(
+            min(self.width(), self.height()),
+            self.devicePixelRatioF(),
+            blur,
+        )
         if source is not None:
-            source = self._disc_source_for_size(source)
+            source = self._disc_source_for_size(source, supersample)
         paint_animated_cover(
             painter,
             self.width(),
@@ -702,7 +719,8 @@ class CoverView(QWidget):
             source,
             overlay,
             pattern_seed,
-            self._motion_blur_strength(),
+            blur,
+            supersample,
         )
         painter.end()
 
