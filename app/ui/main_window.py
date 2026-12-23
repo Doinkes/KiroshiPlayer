@@ -5084,6 +5084,14 @@ class MainPage(QWidget):
         self._likes_loading = False
         self._likes_started = False
         self._likes_ids_loaded = False
+        self._likes_ids_failed = False
+        self._likes_ids_retries = 0
+        self._likes_tracks_retries = 0
+        self._likes_ids_timer = QTimer(self)
+        self._likes_ids_timer.setSingleShot(True)
+        self._likes_ids_timer.setInterval(15000)
+        self._likes_ids_timer.timeout.connect(self._on_likes_ids_timeout)
+        self._likes_ids_timer_generation = -1
         self._startup_likes_pending = False
         self._startup_likes_ids_ready = False
         self._startup_downloads_ready = False
@@ -5738,6 +5746,11 @@ class MainPage(QWidget):
         self._likes_loading = False
         self._likes_started = False
         self._likes_ids_loaded = False
+        self._likes_ids_failed = False
+        self._likes_ids_retries = 0
+        self._likes_tracks_retries = 0
+        self._likes_ids_timer.stop()
+        self._likes_ids_timer_generation = -1
         self._startup_likes_pending = False
         self._startup_likes_ids_ready = False
         self._startup_downloads_ready = False
@@ -5755,6 +5768,7 @@ class MainPage(QWidget):
         self._offline_queue = []
         self._offline_index = -1
         self._offline_shuffle = True
+        self._offline_local_orbit_pending = 0
         self._last_offline_artist = ""
         self._orbit_shuffle_active = False
         self._orbit_shuffle_pool = []
@@ -6586,7 +6600,18 @@ class MainPage(QWidget):
                     self.likes_page.list.set_playing(None)
                     self.likes_page.list.set_play_state(False)
                     self._sync_likes_playback_active()
-            if not self._likes_started:
+            retry_likes = bool(
+                getattr(self, "_likes_ids_failed", False)
+                and not self.likes_page.list.tracks
+                and not self._likes_loading
+            )
+            if retry_likes:
+                self._likes_ids_failed = False
+                self._likes_ids_retries = 0
+                self._likes_started = False
+                self._likes_ids_loaded = False
+                self._load_likes_ids()
+            elif not self._likes_started:
                 self._load_likes(reset=True)
             if self._likes_waiting_for_data():
                 self._show_likes_loading()
@@ -8740,6 +8765,7 @@ class MainPage(QWidget):
             self._load_offline_likes_async()
             return
         self._likes_ids_loaded = False
+        self._likes_ids_failed = False
         logger.info("likes: запрос списка id")
         if (
             self._startup_liked_snapshot is None
@@ -8749,6 +8775,7 @@ class MainPage(QWidget):
                 self.service.cached_liked_ids()
             )
         generation = self._account_generation
+        self._start_likes_ids_watchdog(generation)
         run_task(
             self.service.liked_track_ids,
             on_done=lambda ids: self._on_liked_ids(ids, generation),
@@ -8757,14 +8784,67 @@ class MainPage(QWidget):
             ),
         )
 
+    def _start_likes_ids_watchdog(self, generation: int) -> None:
+        timer = getattr(self, "_likes_ids_timer", None)
+        if timer is None:
+            return
+        self._likes_ids_timer_generation = generation
+        timer.start()
+
+    def _stop_likes_ids_watchdog(self, generation: int | None = None) -> None:
+        timer = getattr(self, "_likes_ids_timer", None)
+        if timer is None:
+            return
+        if generation is None or getattr(
+            self, "_likes_ids_timer_generation", -1
+        ) == generation:
+            timer.stop()
+
+    def _on_likes_ids_timeout(self) -> None:
+        generation = int(
+            getattr(self, "_likes_ids_timer_generation", -1)
+        )
+        if generation != self._account_generation or self.offline:
+            return
+        if getattr(self, "_likes_ids_loaded", False):
+            return
+        logger.warning("likes: таймаут запроса списка id")
+        self._on_likes_ids_error("Превышено время ожидания", generation)
+
+    def _retry_likes_ids(self, generation: int) -> None:
+        if generation != self._account_generation or self.offline:
+            return
+        if self._likes_loading:
+            return
+        self._load_likes_ids()
+
+    def _retry_likes_tracks(self, generation: int) -> None:
+        if generation != self._account_generation or self.offline:
+            return
+        if self._likes_loading:
+            return
+        if getattr(self, "_likes_started", False):
+            self._load_likes(reset=True)
+
     def _on_likes_ids_error(self, message: str, generation: int) -> None:
         if generation != self._account_generation:
             return
+        self._stop_likes_ids_watchdog(generation)
         if self.offline:
             self._likes_loading = False
             self._load_offline_likes_async()
             return
+        logger.warning("likes: не удалось получить id: %s", message)
+        retries = int(getattr(self, "_likes_ids_retries", 0) or 0)
+        if retries < 2:
+            self._likes_ids_retries = retries + 1
+            QTimer.singleShot(
+                600 * (retries + 1),
+                lambda: self._retry_likes_ids(generation),
+            )
+            return
         self._likes_ids_loaded = True
+        self._likes_ids_failed = True
         run_task(
             self.service.offline_likes_tracks,
             on_done=lambda tracks: self._on_offline_likes(
@@ -8786,6 +8866,7 @@ class MainPage(QWidget):
             return
         self._likes_loading = False
         self._likes_ids_loaded = True
+        self._likes_ids_failed = False
         if not tracks:
             self._finish_likes_error(message)
             return
@@ -8853,12 +8934,17 @@ class MainPage(QWidget):
                 )
             self._leave_empty_likes()
         if not self.offline:
+            self._likes_ids_failed = True
+            logger.warning("likes: не удалось загрузить: %s", message)
             self._toast_error(message)
         self._refresh_download_menu_states()
 
     def _on_liked_ids(self, ids: list[int], generation: int) -> None:
         if generation != self._account_generation or self.offline:
             return
+        self._stop_likes_ids_watchdog(generation)
+        self._likes_ids_failed = False
+        self._likes_ids_retries = 0
         self._likes_ids_loaded = True
         self._like_ids = list(ids)
         logger.info("likes: получено id %s", len(ids))
@@ -8940,6 +9026,8 @@ class MainPage(QWidget):
         if generation != self._account_generation or self.offline:
             return
         self._likes_loading = False
+        self._likes_ids_failed = False
+        self._likes_tracks_retries = 0
         if reset:
             self.likes_page.list.set_tracks(tracks, self._is_liked)
         else:
@@ -9013,6 +9101,15 @@ class MainPage(QWidget):
             return
         self._likes_loading = False
         self._autoplay_after_load = False
+        retries = int(getattr(self, "_likes_tracks_retries", 0) or 0)
+        if retries < 1:
+            self._likes_tracks_retries = retries + 1
+            logger.warning("likes: ошибка загрузки треков: %s", message)
+            QTimer.singleShot(
+                700,
+                lambda: self._retry_likes_tracks(generation),
+            )
+            return
         run_task(
             self.service.offline_likes_tracks,
             on_done=lambda tracks: self._merge_offline_likes(
@@ -9082,6 +9179,9 @@ class MainPage(QWidget):
                 )
             self._leave_empty_likes()
         if not self.offline:
+            logger.warning(
+                "likes: не удалось загрузить треки: %s", message
+            )
             self._toast_error(message)
 
     def _load_offline_likes_async(self) -> None:
