@@ -116,9 +116,12 @@ class TrayMiniPlayer(QWidget):
         self.update()
 
     def cover_request_size(self) -> str:
-        """Размер обложки ровно под физический размер мини-плеера."""
+        """Размер обложки под мини-плеер из допустимых размеров сервера."""
         ratio = max(1.0, float(self.devicePixelRatioF() or 1.0))
         side = max(24, int(round(self.cover.width() * ratio)))
+        for bucket in (100, 200, 300, 400, 600):
+            if side <= bucket:
+                return f"{bucket}x{bucket}"
         return f"{side}x{side}"
 
     def set_track(
