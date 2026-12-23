@@ -5347,6 +5347,12 @@ class MainPage(QWidget):
         self.disk_page.libraryReady.connect(
             self._on_local_orbit_restore_ready
         )
+        self.disk_page.libraryReady.connect(
+            self._on_offline_local_orbit_ready
+        )
+        self.disk_page.scanFinished.connect(
+            self._on_offline_local_orbit_scan_finished
+        )
         self.disk_page.viewReady.connect(self._on_disk_view_ready)
         self.loader.idle.connect(self._on_covers_idle)
         self.pages.addWidget(self.radio_page)
@@ -9100,8 +9106,8 @@ class MainPage(QWidget):
         self.radio_page.set_loading(False)
         self.radio_page.show_message(
             "Нет скачанных треков",
-            "Подключитесь к сети и загрузите треки для прослушивания "
-            "в офлайн-режиме.",
+            "Подключитесь к сети и загрузите треки или добавьте музыку "
+            "в «Проводник» для прослушивания в офлайн-режиме.",
         )
 
     def _load_offline_orbit(self, reset: bool) -> None:
@@ -9112,12 +9118,125 @@ class MainPage(QWidget):
             self.radio_page.set_loading(True, orbit=True)
         generation = self._account_generation
         run_task(
-            self.service.offline_downloaded_tracks,
-            on_done=lambda tracks: self._on_offline_orbit_pool(
+            self.service.offline_likes_tracks,
+            on_done=lambda tracks: self._on_offline_orbit_likes(
                 tracks, reset, generation
             ),
             on_error=lambda _error: self._on_offline_orbit_error(generation),
         )
+
+    def _on_offline_orbit_likes(
+        self, tracks, reset: bool, generation: int
+    ) -> None:
+        if generation != self._account_generation or not self.offline:
+            return
+        likes = list(tracks or [])
+        if likes:
+            self._on_offline_orbit_pool(likes, reset, generation)
+            return
+        if self._start_offline_local_orbit_fallback(reset, generation):
+            return
+
+    def _offline_local_library_tracks(self) -> list:
+        disk_page = getattr(self, "disk_page", None)
+        if disk_page is None:
+            return []
+        getter = getattr(disk_page, "tracks", None)
+        tracks = list(getter() if callable(getter) else (getter or []))
+        if not tracks:
+            cached = getattr(disk_page, "has_cached_library", None)
+            folder = getattr(
+                getattr(self, "settings", None), "disk_music_dir", None
+            )
+            if folder is None:
+                folder = getattr(
+                    getattr(disk_page, "_settings", None),
+                    "disk_music_dir",
+                    None,
+                )
+            has_folder = False
+            if folder:
+                try:
+                    has_folder = Path(folder).is_dir()
+                except (TypeError, ValueError, OSError):
+                    has_folder = False
+            if has_folder or (callable(cached) and cached()):
+                activate = getattr(disk_page, "activate", None)
+                if callable(activate):
+                    activate()
+                tracks = list(getter() if callable(getter) else (getter or []))
+        return [
+            track
+            for track in tracks
+            if not getattr(track, "stream_url", "")
+        ]
+
+    def _start_offline_local_orbit_fallback(
+        self, reset: bool, generation: int
+    ) -> bool:
+        if generation != self._account_generation or not self.offline:
+            return False
+        tracks = self._offline_local_library_tracks()
+        if not tracks:
+            disk_page = getattr(self, "disk_page", None)
+            scanning = bool(getattr(disk_page, "_scanning", False))
+            if scanning:
+                self._offline_local_orbit_pending = generation
+                self._wave_loading = False
+                return True
+            self._offline_local_orbit_pending = 0
+            self._wave_loading = False
+            self._wave_loaded = True
+            self._offline_pool = []
+            self._offline_queue = []
+            self._offline_index = -1
+            self._wave_tracks = []
+            self._wave_track = None
+            self._autoplay_after_load = False
+            self._offline_orbit_message()
+            self._mark_offline_orbit_ready()
+            return False
+        self._offline_local_orbit_pending = 0
+        self._wave_loading = False
+        self._wave_loaded = True
+        self._autoplay_after_load = False
+        self._offline_pool = []
+        self._offline_queue = []
+        self._offline_index = -1
+        self._offline_shuffle = True
+        self._local_orbit_folder = None
+        self._local_orbit_recursive = False
+        self._disk_repeat_mode = "shuffle"
+        self._disk_shuffle_queue = []
+        self._disk_shuffle_index = -1
+        self._disk_shuffle_signature = ()
+        start_track = random.choice(tracks)
+        self._start_local_orbit(tracks, start_track=start_track)
+        persist = getattr(self, "_persist_repeat_modes", None)
+        if callable(persist):
+            persist()
+        self._mark_offline_orbit_ready()
+        return True
+
+    def _on_offline_local_orbit_ready(self) -> None:
+        generation = int(
+            getattr(self, "_offline_local_orbit_pending", 0) or 0
+        )
+        if not generation or not getattr(self, "offline", False):
+            return
+        if getattr(self, "_local_orbit_active", False):
+            self._offline_local_orbit_pending = 0
+            return
+        if generation != self._account_generation:
+            self._offline_local_orbit_pending = 0
+            return
+        if getattr(self, "_offline_pool", None):
+            self._offline_local_orbit_pending = 0
+            return
+        self._start_offline_local_orbit_fallback(False, generation)
+
+    def _on_offline_local_orbit_scan_finished(self, *_args) -> None:
+        self._on_offline_local_orbit_ready()
 
     def _on_offline_orbit_pool(
         self, tracks, reset: bool, generation: int
@@ -9769,9 +9888,14 @@ class MainPage(QWidget):
 
     def _enter_offline(self) -> None:
         preserve_local_orbit = self._local_orbit_in_use()
+        enter_from_orbit = bool(
+            getattr(self, "_mode", None) == "wave"
+            and not preserve_local_orbit
+        )
         self.offline = True
         self._clear_orbit_shuffle_session()
         self._offline_shuffle = True
+        self._offline_local_orbit_pending = 0
         self._startup_likes_pending = False
         self._likes_loading = False
         self._likes_started = False
@@ -9796,7 +9920,7 @@ class MainPage(QWidget):
         )
         if not preserve:
             self._stop_current_for_mode_switch()
-        self._autoplay_after_load = False
+        self._autoplay_after_load = enter_from_orbit
         self._wave_seed = None
         self._wave_seed_id = 0
         self._wave_artist_only_id = 0
@@ -9909,6 +10033,7 @@ class MainPage(QWidget):
         if isinstance(profile, dict):
             self.service.cache_profile(profile)
         self.offline = False
+        self._offline_local_orbit_pending = 0
         was_disk_playing = (
             self._play_context == "disk" and self.player.is_playing
         )
@@ -10639,8 +10764,8 @@ class MainPage(QWidget):
     def _start_offline_orbit_shuffle(
         self, tracks, source=None
     ) -> None:  # noqa: ANN001
-        pool = list(getattr(self, "_offline_pool", None) or []) or list(
-            tracks or []
+        pool = list(tracks or []) or list(
+            getattr(self, "_offline_pool", None) or []
         )
         if not pool:
             self._toast("Нет скачанных треков для орбиты")

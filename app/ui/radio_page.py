@@ -2024,7 +2024,10 @@ class RadioPage(QWidget):
         return bool(
             self._disk_mode
             or self._local_orbit
-            or (self._offline_mode and self._active_tab == "likes")
+            or (
+                self._offline_mode
+                and self._active_tab in {"likes", "wave"}
+            )
         )
 
     def _uses_bookmark_action(self) -> bool:
