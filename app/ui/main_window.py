@@ -15481,9 +15481,10 @@ class MainPage(QWidget):
         if _is_background_playback_for(self) and not _shuffle_in_likes_view_for(self):
             self._sync_global_playback()
             if self._mode == "likes":
-                # На паузе в «Звёздах» кружок воспроизведения должен
-                # погаснуть, даже если звучал трек из «Орбиты».
-                self.likes_page.list.set_play_state(bool(playing))
+                # В «Звёздах» показан свой выбранный трек на паузе, пока
+                # в фоне звучит орбита с другой вкладки: play/pause этого
+                # фонового трека не должен запускать вращение чужого диска.
+                self.likes_page.list.set_play_state(False)
             self.save_playback_state()
             return
         self._sync_global_playback()
