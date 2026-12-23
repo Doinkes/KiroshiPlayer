@@ -1949,14 +1949,13 @@ class RadioPage(QWidget):
                 bool(self._local_orbit and not self._guest_mode)
             )
             self._layout_nav()
-            # В офлайне «Звёзды» — это фактически локальная фонотека.
-            # Плеер должен оставаться видимым и на плитках.
-            self._likes_tracks_visible = True
+            # В офлайне «Звёзды» — это локальная фонотека: плеер, как и в
+            # «Проводнике», показываем только после запуска трека.
             if (
                 hasattr(self, "likes_overlay")
                 and self.likes_overlay.isVisible()
             ):
-                self._set_player_visible(True)
+                self._set_player_visible(self._likes_player_visible())
                 self._layout_likes_overlay()
         else:
             self.tab_orbit.set_framed(False)
@@ -3703,8 +3702,6 @@ class RadioPage(QWidget):
             self._album_visible = False
             self.albums_overlay.hide()
             self._albums_visible = False
-            if self._offline_mode:
-                self._likes_tracks_visible = True
             self._set_player_visible(self._likes_player_visible())
             self._collapse_sound_panel()
             self.close_timer_panel()
@@ -3817,11 +3814,8 @@ class RadioPage(QWidget):
         self.update()
 
     def _likes_player_visible(self) -> bool:
-        return (
-            self._offline_mode
-            or self._likes_tracks_visible
-            or self._likes_playback_active
-        )
+        # Плеер «Звёзд» виден только при выбранном/запущенном треке.
+        return bool(self._likes_playback_active)
 
     def set_likes_playback_active(self, active: bool) -> None:
         """Показывает плеер на плитках «Звёзд», если оттуда играет трек."""
@@ -3836,15 +3830,8 @@ class RadioPage(QWidget):
         self._raise_download_indicator()
 
     def set_likes_tracks_visible(self, visible: bool) -> None:
-        """Плеер внизу — только для списка треков, не для плиток.
-
-        В офлайн-режиме плеер не скрываем: там нет удалённого потока,
-        и «Звёзды» используются как локальная фонотека. Если трек уже
-        играет из «Звёзд», плеер остаётся и на плитках альбомов и
-        исполнителей.
-        """
-        visible = True if self._offline_mode else bool(visible)
-        self._likes_tracks_visible = visible
+        """Плеер в «Звёздах» не зависит от показа списка, только от трека."""
+        self._likes_tracks_visible = bool(visible)
         if not self.likes_overlay.isVisible():
             return
         self._set_player_visible(self._likes_player_visible())
@@ -3854,17 +3841,19 @@ class RadioPage(QWidget):
     def set_disk_tracks_visible(self, visible: bool) -> None:
         """Плеер в «Проводнике» нужен для списка треков или звучащего трека."""
         self._disk_tracks_visible = bool(visible)
-        # Состояние нужно обновлять и пока окно скрыто на старте,
-        # иначе плеер не появится при первом показе окна.
-        self._set_player_visible(self._disk_player_visible())
-        self._layout_disk_overlay()
+        # Фоновое сканирование каталога может прийти уже после ухода из
+        # «Проводника» и не должно прятать плеер другой вкладки.
+        if self._disk_mode or self.disk_overlay.isVisible():
+            self._set_player_visible(self._disk_player_visible())
+            self._layout_disk_overlay()
         self._raise_download_indicator()
 
     def set_disk_track_active(self, active: bool) -> None:
         """Есть ли выбранный локальный трек (играет или на паузе)."""
         self._disk_track_active = bool(active)
-        self._set_player_visible(self._disk_player_visible())
-        self._layout_disk_overlay()
+        if self._disk_mode or self.disk_overlay.isVisible():
+            self._set_player_visible(self._disk_player_visible())
+            self._layout_disk_overlay()
         self._raise_download_indicator()
 
     def _disk_player_visible(self) -> bool:
@@ -3890,17 +3879,8 @@ class RadioPage(QWidget):
         return None
 
     def _echo_player_visible(self) -> bool:
-        """Плеер нужен только там, где в «Поиске» реально есть треки."""
-        tracks: list[Track] = []
-        if self._echo_view == "playlist":
-            tracks = self.echo_playlist_tracks.tracks
-            return not self._echo_playlist_loaded or bool(tracks)
-        if self._echo_view == "search":
-            return bool(self.echo_tracks.tracks)
-        if self._echo_view in {"home", "category"}:
-            # На плитках подборок плеер остаётся, пока выбран трек.
-            return self._echo_playback_id is not None
-        return False
+        """Плеер в «Поиске» виден только при выбранном/запущенном треке."""
+        return self._echo_playback_id is not None
 
     def _sync_echo_player_visibility(self) -> None:
         if not hasattr(self, "play_button"):
@@ -4624,8 +4604,7 @@ class RadioPage(QWidget):
         )
         self._echo_playing = bool(playing)
         self._apply_echo_playback()
-        if self._echo_view in {"home", "category"}:
-            self._sync_echo_player_visibility()
+        self._sync_echo_player_visibility()
 
     def _echo_playback_keys(self) -> set[str]:
         if self._echo_playback_id is None or not self._echo_playing:

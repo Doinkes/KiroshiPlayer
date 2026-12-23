@@ -6332,7 +6332,12 @@ class MainPage(QWidget):
                     self._restore_tab_ui_paused("search")
                 else:
                     self._restore_echo_ui()
-                    self._prime_first_echo_track()
+                    if self._echo_track is None:
+                        # До запуска трека в «Поиске» нет ни выбора,
+                        # ни нижнего плеера.
+                        self._play_context = "echo"
+                        self._current = None
+                        self.radio_page.set_echo_playback(None, False)
             self._load_echo_catalog()
         elif previous == "search":
             self._save_echo_state()
@@ -6361,6 +6366,7 @@ class MainPage(QWidget):
                     self.player.clear()
                     self._player_context = None
                     self._restore_wave_ui()
+                    self.radio_page.ensure_player_visible()
             if mode == "likes" and not self._likes_started:
                 self._load_likes(reset=True)
             self._update_header()
@@ -6464,19 +6470,16 @@ class MainPage(QWidget):
                 if self._likes_track is not None:
                     self._restore_likes_ui()
                     QTimer.singleShot(0, self._center_likes_track)
-                elif wave_active:
-                    # Сразу показываем трек «Звёзд» на паузе и его позицию,
-                    # не дожидаясь нажатия Play.
-                    if self._likes_started:
-                        tracks = self.likes_page.playback_tracks
-                        if tracks:
-                            self._select_likes_track_paused(tracks[0])
-                    else:
-                        self._select_likes_on_ready = True
+                else:
+                    # До запуска трека в «Звёздах» нет ни выбора,
+                    # ни нижнего плеера — как в «Проводнике».
+                    self._play_context = "likes"
+                    self._current = None
+                    self.likes_page.list.set_playing(None)
+                    self.likes_page.list.set_play_state(False)
+                    self._sync_likes_playback_active()
             if not self._likes_started:
                 self._load_likes(reset=True)
-            if not continuous:
-                self._select_likes_if_idle()
             if self._likes_waiting_for_data():
                 self._show_likes_loading()
             else:
@@ -6519,6 +6522,10 @@ class MainPage(QWidget):
                 start_track=self._guest_orbit_track,
                 paused=True,
             )
+        if mode == "wave":
+            # В «Орбите» плеер виден всегда, даже до запуска трека,
+            # чтобы его можно было запустить с этой вкладки.
+            self.radio_page.ensure_player_visible()
         self._update_header()
 
     def _echo_ready(self) -> bool:
@@ -6575,48 +6582,8 @@ class MainPage(QWidget):
             on_error=self.radio_page.set_echo_status,
         )
 
-    def _prime_echo_track(self, track: Track, page) -> None:  # noqa: ANN001
-        """Показывает первый доступный трек «Поиска» на паузе."""
-        if self._mode != "search":
-            return
-        if self._current is not None and self._play_context == "echo":
-            return
-        from_playlist = page is self.radio_page.echo_playlist_tracks
-        self.radio_page.set_echo_active_playlist(
-            self.radio_page.opened_playlist_key()
-            if from_playlist
-            else ""
-        )
-        self._echo_tracks = list(page.tracks)
-        self._echo_active_list = page
-        self._echo_track = track
-        self._echo_position = 0
-        self._echo_duration = int(
-            getattr(track, "duration_ms", 0) or 0
-        )
-        self.radio_page.set_loading(False)
-        self.radio_page.release_loading()
-        self._restore_echo_ui()
-
-    def _prime_first_echo_track(self) -> None:
-        if _continuous_playback_for(self):
-            return
-        view = self.radio_page._echo_view
-        if view == "playlist":
-            page = self.radio_page.echo_playlist_tracks
-            tracks = list(page.tracks)
-        elif view == "search":
-            page = self.radio_page.echo_tracks
-            tracks = list(page.tracks)
-        else:
-            return
-        if tracks:
-            self._prime_echo_track(tracks[0], page)
-
     def _echo_search_done(self, tracks: list[Track]) -> None:
         self.radio_page.set_echo_tracks(tracks, self.service.is_liked)
-        if tracks:
-            self._prime_first_echo_track()
 
     def _on_echo_genre(self, metatag_id: str) -> None:
         if not self._echo_ready():
@@ -6677,8 +6644,6 @@ class MainPage(QWidget):
             tracks, self.service.is_liked
         )
         page.set_downloaded_ids(self._downloaded_ids)
-        if tracks:
-            self._prime_first_echo_track()
         if self._play_context == "echo":
             self._echo_tracks = list(tracks)
             self._echo_active_list = page
@@ -8828,14 +8793,6 @@ class MainPage(QWidget):
             self._autoplay_after_load = False
             if tracks and not _continuous_playback_for(self):
                 self._play_track(tracks[0], context="likes")
-        if self._select_likes_on_ready:
-            self._select_likes_on_ready = False
-            if (
-                self._mode == "likes"
-                and tracks
-                and not _continuous_playback_for(self)
-            ):
-                self._select_likes_track_paused(tracks[0])
         if self.likes_page.list.tracks:
             if not self._likes_groups_required():
                 self._likes_all_tracks = list(
@@ -8858,23 +8815,8 @@ class MainPage(QWidget):
             self._leave_empty_likes()
 
     def _select_likes_if_idle(self) -> None:
-        if self._restore_likes_track_id:
-            return
-        if self._likes_track is not None:
-            return
-        if self._current is not None and self.player.has_source:
-            return
-        if not self._likes_started:
-            self._select_likes_on_ready = True
-            return
-        if self.likes_page.view_mode not in {"list", "cover"}:
-            return
-        tracks = self.likes_page.playback_tracks
-        if tracks:
-            self._select_likes_track_paused(tracks[0])
-            return
-        if self._likes_loading:
-            self._select_likes_on_ready = True
+        """В «Звёздах» трек не выбирается автоматически до запуска."""
+        return
 
     def _select_likes_track_paused(self, track: Track) -> None:
         """Показывает первый трек «Звёзд», но не запускает воспроизведение."""
@@ -12517,6 +12459,8 @@ class MainPage(QWidget):
             self._current = track
             self._sync_likes_playback_active()
             self._sync_album_playback_active()
+            if target == "echo":
+                self.radio_page.set_echo_playback(int(track.id), False)
         self._loading_track_id = int(track.id)
         if not background:
             if target == "likes":
