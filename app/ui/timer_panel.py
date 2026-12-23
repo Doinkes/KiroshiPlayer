@@ -10,7 +10,6 @@ from PySide6.QtCore import (
     QRectF,
     Qt,
     QTimer,
-    QVariantAnimation,
     Signal,
 )
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
@@ -29,6 +28,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app.animation_rate import FrameAnimation
 from app.ui.theme import is_light
 from app.ui.widgets import SmoothWheelScroller, restyle
 
@@ -151,7 +151,7 @@ class WheelPicker(QWidget):
         self._min = minimum
         self._max = maximum
         self._pos = float(value)
-        self._anim = QVariantAnimation(self)
+        self._anim = FrameAnimation(self)
         self._anim.setDuration(150)
         self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._anim.valueChanged.connect(self._set_pos)
@@ -295,7 +295,7 @@ class LabelWheel(QWidget):
         super().__init__(parent)
         self._items = list(items)
         self._pos = 0.0
-        self._anim = QVariantAnimation(self)
+        self._anim = FrameAnimation(self)
         self._anim.setDuration(150)
         self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._anim.valueChanged.connect(self._set_pos)

@@ -539,6 +539,21 @@ class SettingsDialog(QDialog):
             radio.setCursor(Qt.CursorShape.PointingHandCursor)
             radio.toggled.connect(self._on_theme_toggled)
             theme_layout.addWidget(radio)
+        theme_layout.addSpacing(6)
+        self.high_refresh_check = self._check(
+            "Использовать всю доступную частоту монитора для анимаций",
+            content,
+        )
+        theme_layout.addWidget(self.high_refresh_check)
+        theme_layout.addWidget(
+            self._hint(
+                "Вращение дисков, прокрутка и плавные переходы обновляются "
+                "с частотой экрана (например, 240 Гц вместо ~60 Гц). "
+                "Заметно плавнее, но расходует больше CPU.",
+                content,
+                indent=26,
+            )
+        )
         layout.addWidget(theme_group)
         layout.addStretch(1)
         return scroll
@@ -1330,6 +1345,9 @@ class SettingsDialog(QDialog):
             self.light_theme_radio.setChecked(True)
         self.dark_theme_radio.blockSignals(False)
         self.light_theme_radio.blockSignals(False)
+        self.high_refresh_check.setChecked(
+            self.settings.use_monitor_refresh_rate
+        )
         self._theme_applied = (
             "dark" if self.dark_theme_radio.isChecked() else "light"
         )
@@ -1635,6 +1653,9 @@ class SettingsDialog(QDialog):
         settings.tempo_engine = self._tempo_engine()
         settings.theme = (
             "dark" if self.dark_theme_radio.isChecked() else "light"
+        )
+        settings.use_monitor_refresh_rate = (
+            self.high_refresh_check.isChecked()
         )
         settings.set_pinned_waves(self._pinned_waves)
         settings.bookmarks = self._bookmarks

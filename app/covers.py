@@ -47,6 +47,10 @@ from app.animated_cover import (
     spin_motion_blur_strength,
     spin_size_speed_scale,
 )
+from app.animation_rate import (
+    animation_rate_bus,
+    configure_animation_timer,
+)
 from app.blank_covers import (
     render_blank_cover_print,
     render_blank_cover_surface,
@@ -536,6 +540,8 @@ class CoverView(QWidget):
         self._spin_timer = QTimer(self)
         self._spin_timer.setInterval(16)
         self._spin_timer.timeout.connect(self._advance_spin)
+        animation_rate_bus().changed.connect(self._sync_spin_timer_rate)
+        self._sync_spin_timer_rate()
         self._cover_retry_timer = QTimer(self)
         self._cover_retry_timer.setSingleShot(True)
         self._cover_retry_timer.timeout.connect(
@@ -629,8 +635,16 @@ class CoverView(QWidget):
         self._spin_angle = (self._spin_angle + degrees) % 360.0
         self.update()
 
+    def _sync_spin_timer_rate(self) -> None:
+        try:
+            screen = self.screen()
+        except RuntimeError:
+            screen = None
+        configure_animation_timer(self._spin_timer, screen)
+
     def showEvent(self, event) -> None:  # noqa: N802, ANN001
         super().showEvent(event)
+        self._sync_spin_timer_rate()
         self._sync_spin_timer()
         if self.is_cover_missing() and not self._requested:
             self.retry_missing_cover()
@@ -944,6 +958,8 @@ class CoverView(QWidget):
             self._ensure_source()
 
     def event(self, event) -> None:  # noqa: N802, ANN001
+        if event.type() == QEvent.Type.ScreenChangeInternal:
+            self._sync_spin_timer_rate()
         if event.type() == QEvent.Type.Destroy:
             self._spin_timer.stop()
             self._cover_retry_timer.stop()

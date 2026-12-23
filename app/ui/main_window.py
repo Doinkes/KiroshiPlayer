@@ -64,6 +64,7 @@ from app.animated_cover import (
     set_playback_rate,
     trigger_spin_boost,
 )
+from app.animation_rate import set_high_refresh_enabled
 from app.bookmarks import empty_string_bookmarks
 from app.config import (
     APP_NAME,
@@ -14573,6 +14574,7 @@ class MainPage(QWidget):
         dialog.tempoEngineApplied.connect(self._apply_tempo_engine)
         dialog.themeChanged.connect(self.themeChangeRequested.emit)
         result = dialog.exec()
+        set_high_refresh_enabled(self.settings.use_monitor_refresh_rate)
         if result == dialog.RESULT_LOGIN:
             self.themeChangeRequested.emit(previous_theme)
             self.loginRequested.emit()
@@ -14723,6 +14725,7 @@ class MainPage(QWidget):
 
     def _apply_reset_settings(self) -> None:
         """Применяет сброшенные настройки к уже открытому приложению."""
+        set_high_refresh_enabled(self.settings.use_monitor_refresh_rate)
         self.themeChangeRequested.emit(self.settings.theme)
         self.volume_slider.blockSignals(True)
         self.volume_slider.setValue(self.settings.volume)

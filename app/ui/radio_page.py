@@ -9,13 +9,11 @@ from PySide6.QtCore import (
     QEvent,
     QPoint,
     QPointF,
-    QPropertyAnimation,
     QRect,
     QRectF,
     QSize,
     Qt,
     QTimer,
-    QVariantAnimation,
     Signal,
 )
 from PySide6.QtGui import (
@@ -47,6 +45,7 @@ from PySide6.QtWidgets import (
     QWidgetAction,
 )
 
+from app.animation_rate import FrameAnimation
 from app.covers import CoverLoader, CoverView
 from app.service import (
     Track,
@@ -984,7 +983,7 @@ class SoundPopup(QFrame):
         self._effect = QGraphicsOpacityEffect(self)
         self._effect.setOpacity(0.0)
         self.setGraphicsEffect(self._effect)
-        self._anim = QVariantAnimation(self)
+        self._anim = FrameAnimation(self)
         self._anim.setDuration(110)
         self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._anim.valueChanged.connect(self._apply_progress)
@@ -1535,9 +1534,7 @@ class RadioPage(QWidget):
         self.download_indicator = DownloadIndicator(self)
         self._download_indicator_shift = 0
         self._download_indicator_y: int | None = None
-        self._download_indicator_anim = QPropertyAnimation(
-            self.download_indicator, b"pos", self
-        )
+        self._download_indicator_anim = FrameAnimation(self)
         self._download_indicator_anim.setDuration(180)
         self._download_indicator_anim.setEasingCurve(
             QEasingCurve.Type.OutCubic
@@ -1817,17 +1814,17 @@ class RadioPage(QWidget):
         self.eq_button.hide()
         self.quality_button.hide()
 
-        self._sound_anim = QVariantAnimation(self)
+        self._sound_anim = FrameAnimation(self)
         self._sound_anim.setDuration(170)
         self._sound_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._sound_anim.valueChanged.connect(self._apply_sound_progress)
 
-        self._volume_anim = QVariantAnimation(self)
+        self._volume_anim = FrameAnimation(self)
         self._volume_anim.setDuration(190)
         self._volume_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._volume_anim.valueChanged.connect(self._apply_volume_progress)
 
-        self._volume_fade = QVariantAnimation(self)
+        self._volume_fade = FrameAnimation(self)
         self._volume_fade.setDuration(90)
         self._volume_fade.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._volume_fade.valueChanged.connect(self._apply_volume_fade)

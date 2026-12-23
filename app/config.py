@@ -136,6 +136,7 @@ class Settings:
         "stream_quality": "hi-res",
         "equalizer_visible": True,
         "theme": "dark",
+        "use_monitor_refresh_rate": False,
         "wave_track_id": 0,
         "wave_position": 0,
         "wave_saved_at": 0,
@@ -750,6 +751,14 @@ class Settings:
     @theme.setter
     def theme(self, value: str) -> None:
         self.set("theme", value if value in {"dark", "light"} else "dark")
+
+    @property
+    def use_monitor_refresh_rate(self) -> bool:
+        return bool(self._data.get("use_monitor_refresh_rate", False))
+
+    @use_monitor_refresh_rate.setter
+    def use_monitor_refresh_rate(self, value: bool) -> None:
+        self.set("use_monitor_refresh_rate", bool(value))
 
     @property
     def autostart(self) -> bool:

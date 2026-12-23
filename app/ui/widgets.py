@@ -19,7 +19,6 @@ from PySide6.QtCore import (
     QSize,
     Qt,
     QTimer,
-    QVariantAnimation,
     Signal,
 )
 from PySide6.QtGui import (
@@ -58,6 +57,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app.animation_rate import FrameAnimation
 from app.covers import CoverLoader, CoverView
 from app.generated_covers import missing_track_cover_url
 from app.service import Track, format_duration, track_meta, track_title
@@ -184,7 +184,7 @@ class SmoothWheelScroller(QObject):
         self._area = area
         self._step = max(1, int(step))
         self._target = 0
-        self._anim = QVariantAnimation(self)
+        self._anim = FrameAnimation(self)
         self._anim.setEasingCurve(QEasingCurve.Type.Linear)
         self._anim_start = 0.0
         self._anim_target = 0.0
@@ -1449,7 +1449,7 @@ class NavPill(QWidget):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
         self.setMouseTracking(True)
-        self._anim = QVariantAnimation(self)
+        self._anim = FrameAnimation(self)
         self._anim.setDuration(170)
         self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._anim.valueChanged.connect(self._on_value)
@@ -2782,7 +2782,7 @@ class TrackList(QListWidget):
         self._current_id: int | None = None
         self._playing = False
         self._external_view: tuple[int, int] | None = None
-        self._scroll_anim = QVariantAnimation(self)
+        self._scroll_anim = FrameAnimation(self)
         self._scroll_anim.setDuration(280)
         self._scroll_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._scroll_anim.valueChanged.connect(self._apply_scroll_anim)
@@ -3683,7 +3683,7 @@ class LazyTileGrid(QWidget):
         self._fixed_tile_height = fixed_tile_height
         self._anchor_token = 0
         self._content_token = 0
-        self._scroll_anim = QVariantAnimation(self)
+        self._scroll_anim = FrameAnimation(self)
         self._scroll_anim.setDuration(280)
         self._scroll_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._scroll_anim.valueChanged.connect(self._apply_scroll_anim)
@@ -4283,7 +4283,7 @@ class LocalSearchBar(QWidget):
             app.installEventFilter(self)
         self.button.clicked.connect(self.toggle)
         self.edit.textChanged.connect(self.textChanged.emit)
-        self._anim = QVariantAnimation(self)
+        self._anim = FrameAnimation(self)
         self._anim.setDuration(180)
         self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._anim.valueChanged.connect(self._apply_progress)

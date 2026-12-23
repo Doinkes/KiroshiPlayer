@@ -15,7 +15,6 @@ from PySide6.QtCore import (
     QPoint,
     Qt,
     QTimer,
-    QVariantAnimation,
     Signal,
 )
 from PySide6.QtGui import QColor, QImageReader, QPainter, QPalette
@@ -34,6 +33,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app.animation_rate import FrameAnimation
 from app.bookmarks import empty_string_bookmarks
 from app.covers import CoverLoader, CoverView
 from app.disk_music import (
@@ -529,7 +529,7 @@ class DiskGrid(QWidget):
         self._tile_height = TILE_TARGET + 74
         self._current_id: int | None = None
         self._playing = False
-        self._scroll_anim = QVariantAnimation(self)
+        self._scroll_anim = FrameAnimation(self)
         self._scroll_anim.setDuration(280)
         self._scroll_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._scroll_anim.valueChanged.connect(self._apply_scroll_anim)

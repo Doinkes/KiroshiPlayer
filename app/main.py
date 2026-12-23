@@ -31,6 +31,7 @@ from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from app import autostart
+from app.animation_rate import set_high_refresh_enabled
 from app.config import (
     APP_ID,
     APP_NAME,
@@ -224,6 +225,7 @@ def main() -> int:
     app.setOrganizationName(APP_ID)
     app.setApplicationVersion(APP_VERSION)
     app.setQuitOnLastWindowClosed(True)
+    set_high_refresh_enabled(settings.use_monitor_refresh_rate)
 
     _install_qt_logging(logger)
     _install_excepthook(logger, app)
