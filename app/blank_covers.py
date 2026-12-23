@@ -461,14 +461,14 @@ def _paint_blank_surface(
     white = QColor("#ffffff")
 
     base = QLinearGradient(vis.topLeft(), vis.bottomRight())
-    base.setColorAt(0.00, _mix(c_light, white, 0.36))
+    base.setColorAt(0.00, _mix(c_light, white, 0.20))
     base.setColorAt(0.13, _mix(c_base, c_light, 0.40))
     base.setColorAt(0.28, c_mid)
     base.setColorAt(0.43, _mix(c_base, c_dark, 0.22))
     base.setColorAt(0.57, c_base)
     base.setColorAt(0.70, _mix(c_dark, c_base, 0.55))
     base.setColorAt(0.84, c_mid)
-    base.setColorAt(0.93, _mix(c_light, white, 0.30))
+    base.setColorAt(0.93, _mix(c_light, white, 0.16))
     base.setColorAt(1.00, _mix(c_base, c_dark, 0.24))
     painter.setPen(Qt.PenStyle.NoPen)
     painter.setBrush(base)
@@ -479,7 +479,7 @@ def _paint_blank_surface(
         (0.00, _rgba(c_dark.red(), c_dark.green(), c_dark.blue(), 165)),
         (0.12, c_base),
         (0.27, c_light),
-        (0.40, _mix(c_hot, white, 0.30)),
+        (0.40, _mix(c_hot, c_light, 0.45)),
         (0.52, c_base),
         (0.64, _rgba(c_dark.red(), c_dark.green(), c_dark.blue(), 155)),
         (0.76, c_mid),
@@ -507,8 +507,8 @@ def _paint_blank_surface(
         _CY - _MOCK_R * 0.46,
         _MOCK_R * 0.74,
     )
-    soft.setColorAt(0.0, _rgba(255, 255, 255, 40))
-    soft.setColorAt(0.33, _rgba(255, 255, 255, 13))
+    soft.setColorAt(0.0, _rgba(255, 255, 255, 18))
+    soft.setColorAt(0.33, _rgba(255, 255, 255, 5))
     soft.setColorAt(1.0, _rgba(255, 255, 255, 0))
     painter.setBrush(soft)
     painter.drawRect(vis)
