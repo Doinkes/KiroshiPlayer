@@ -4485,6 +4485,9 @@ class DiskPage(QWidget):
         animated_covers = menu.addAction("Анимированная обложка")
         animated_covers.setCheckable(True)
         animated_covers.setChecked(self._animated_covers)
+        animated_covers.setEnabled(
+            bool(self._settings.disk_tiles_in_groups)
+        )
         animated_covers.triggered.connect(self._toggle_animated_covers)
         add_tile_size_submenu(
             menu, self._tile_target, self._apply_tile_target
@@ -4560,6 +4563,8 @@ class DiskPage(QWidget):
         self._schedule_center_current(animated=False)
 
     def _toggle_animated_covers(self, checked: bool) -> None:
+        if not self._settings.disk_tiles_in_groups:
+            return
         checked = bool(checked)
         if checked == self._animated_covers:
             return

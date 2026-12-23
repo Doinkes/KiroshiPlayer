@@ -912,9 +912,22 @@ class RoundButton(QToolButton):
             path.lineTo(12.0, 15.4)
             path.lineTo(5.5, 20.5)
             path.closeSubpath()
-            painter.setBrush(color)
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.drawPath(path)
+            if getattr(self, "_active", False):
+                painter.setBrush(color)
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.drawPath(path)
+            else:
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.setPen(
+                    QPen(
+                        color,
+                        2.0,
+                        Qt.PenStyle.SolidLine,
+                        Qt.PenCapStyle.RoundCap,
+                        Qt.PenJoinStyle.RoundJoin,
+                    )
+                )
+                painter.drawPath(path)
         elif mode == "more":
             painter.setBrush(color)
             painter.setPen(Qt.PenStyle.NoPen)

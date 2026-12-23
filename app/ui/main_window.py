@@ -3408,6 +3408,7 @@ class TrackPage(QWidget):
         animated_covers = menu.addAction("Анимированная обложка")
         animated_covers.setCheckable(True)
         animated_covers.setChecked(self._animated_covers)
+        animated_covers.setEnabled(bool(self._tiles_in_groups))
         animated_covers.triggered.connect(self._toggle_animated_covers)
         add_tile_size_submenu(menu, self._tile_target, self.set_tile_target)
         only_bookmarks = menu.addAction("Закладки")
@@ -3445,6 +3446,8 @@ class TrackPage(QWidget):
         self.set_tiles_in_groups(checked, notify=True)
 
     def _toggle_animated_covers(self, checked: bool) -> None:
+        if not self._tiles_in_groups:
+            return
         self.set_animated_covers(checked, notify=True)
 
     def _toggle_bookmarks_filter(self, checked: bool) -> None:
