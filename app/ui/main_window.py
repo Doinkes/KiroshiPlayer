@@ -11457,9 +11457,17 @@ class MainPage(QWidget):
                 if offline
                 else getattr(self, "_orbit_shuffle_active", False)
             )
+            linked_likes = bool(
+                getattr(self, "_orbit_link_source", None) == "likes"
+                or getattr(self, "_orbit_shuffle_active", False)
+                or getattr(self, "_orbit_shuffle_pool", None)
+                or getattr(self, "_restore_stars_orbit", False)
+                or mode_name == "likes"
+            )
             self._repeat = mode == "track"
-            self._likes_shuffle = False
-            self._likes_repeat = mode == "track"
+            if linked_likes:
+                self._likes_shuffle = False
+                self._likes_repeat = mode == "track"
             if offline:
                 self._offline_shuffle = mode == "shuffle"
                 self._orbit_shuffle_active = False

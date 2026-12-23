@@ -2735,7 +2735,8 @@ class RadioPage(QWidget):
             action.triggered.connect(self.albumDownloadRequested.emit)
             return menu
         overlay = getattr(self, "likes_overlay", None)
-        stars_online = self._active_tab == "likes" and not offline
+        tab = getattr(self, "_active_tab", "")
+        stars_online = tab == "likes" and not offline
         album = menu.addAction("К альбому")
         album.setEnabled(
             self._track is not None
@@ -2760,12 +2761,14 @@ class RadioPage(QWidget):
             )
         )
         menu.addSeparator()
-        if (
-            not stars_online
+        show_refresh = tab == "wave" or (
+            tab not in {"wave", "search"}
+            and not stars_online
             and (overlay is None or not overlay.isVisible())
             and not self._album_visible
             and not self._albums_visible
-        ):
+        )
+        if show_refresh:
             refresh = menu.addAction("Обновить орбиту")
             refresh.triggered.connect(self.waveRefreshRequested.emit)
         artist_only = menu.addAction("Только этот исполнитель")
@@ -2785,7 +2788,7 @@ class RadioPage(QWidget):
         seed = menu.addAction("Орбита по треку")
         seed.setEnabled(self._track is not None and not offline)
         seed.triggered.connect(self.seedWaveRequested.emit)
-        if stars_online:
+        if stars_online or tab in {"search", "wave"}:
             menu.addSeparator()
         pin = menu.addAction("Закрепить орбиту")
         pin.setEnabled(self._track is not None and not offline)
@@ -2802,7 +2805,9 @@ class RadioPage(QWidget):
             and not offline
         )
         download.triggered.connect(self.downloadRequested.emit)
-        if stars_online or (overlay is not None and overlay.isVisible()):
+        if stars_online or (
+            tab == "likes" and overlay is not None and overlay.isVisible()
+        ):
             download_all = menu.addAction(
                 "Скачать все треки" if stars_online else "Скачать всё"
             )
