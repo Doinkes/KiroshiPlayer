@@ -860,11 +860,21 @@ class RoundButton(QToolButton):
             painter.drawLine(QPointF(18.0, 6.0), QPointF(6.0, 18.0))
         elif mode == "like":
             path = self._heart_path()
+            pen = QPen(
+                color,
+                2.2,
+                Qt.PenStyle.SolidLine,
+                Qt.PenCapStyle.RoundCap,
+                Qt.PenJoinStyle.RoundJoin,
+            )
             if self._active:
-                painter.fillPath(path, color)
+                # Заливка с той же обводкой: размер сердца не меняется.
+                painter.setBrush(color)
+                painter.setPen(pen)
+                painter.drawPath(path)
             else:
                 painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.setPen(QPen(color, 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+                painter.setPen(pen)
                 painter.drawPath(path)
         elif mode == "dislike":
             path = self._heart_path()
@@ -946,21 +956,21 @@ class RoundButton(QToolButton):
             path.lineTo(12.0, 15.4)
             path.lineTo(5.5, 20.5)
             path.closeSubpath()
+            pen = QPen(
+                color,
+                2.0,
+                Qt.PenStyle.SolidLine,
+                Qt.PenCapStyle.RoundCap,
+                Qt.PenJoinStyle.RoundJoin,
+            )
             if getattr(self, "_active", False):
+                # Заливка с той же обводкой: размер иконки не меняется.
                 painter.setBrush(color)
-                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setPen(pen)
                 painter.drawPath(path)
             else:
                 painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.setPen(
-                    QPen(
-                        color,
-                        2.0,
-                        Qt.PenStyle.SolidLine,
-                        Qt.PenCapStyle.RoundCap,
-                        Qt.PenJoinStyle.RoundJoin,
-                    )
-                )
+                painter.setPen(pen)
                 painter.drawPath(path)
         elif mode == "more":
             painter.setBrush(color)
@@ -2106,19 +2116,22 @@ class RowActionButton(QToolButton):
             path.cubicTo(7.0, 3.6, 10.6, 4.8, 12, 7.6)
             path.cubicTo(13.4, 4.8, 17.0, 3.6, 19.4, 6.2)
             path.cubicTo(22.2, 9.2, 20.5, 14.5, 12, 20.5)
+            pen = QPen(
+                color,
+                2.2,
+                Qt.PenStyle.SolidLine,
+                Qt.PenCapStyle.RoundCap,
+                Qt.PenJoinStyle.RoundJoin,
+            )
             if self._on:
-                painter.fillPath(path, color)
+                # Заливка с той же обводкой, чтобы активное сердце
+                # не уменьшалось относительно контурного.
+                painter.setBrush(color)
+                painter.setPen(pen)
+                painter.drawPath(path)
             else:
                 painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.setPen(
-                    QPen(
-                        color,
-                        2.2,
-                        Qt.PenStyle.SolidLine,
-                        Qt.PenCapStyle.RoundCap,
-                        Qt.PenJoinStyle.RoundJoin,
-                    )
-                )
+                painter.setPen(pen)
                 painter.drawPath(path)
         elif self._mode == "bookmark":
             path = QPainterPath()
