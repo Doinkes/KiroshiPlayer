@@ -1118,6 +1118,7 @@ class RadioPage(QWidget):
     orbitAnimatedCoversChanged = Signal(bool)
     localFolderOrbitRequested = Signal(bool)
     localBookmarkRequested = Signal()
+    bookmarkRequested = Signal()
     seedWaveRequested = Signal()
     orbitShuffleRequested = Signal()
     pinWaveRequested = Signal()
@@ -1642,7 +1643,12 @@ class RadioPage(QWidget):
             "speaker", 54, "", style="bare", parent=self
         )
         self.more_button = RoundButton(
-            "more", 54, "", style="bare", parent=self
+            "more",
+            54,
+            "",
+            style="bare",
+            active_color="#FFDB4D",
+            parent=self,
         )
         controls.addWidget(self.speaker_button, 0, Qt.AlignmentFlag.AlignVCenter)
         controls.addWidget(self.dislike_button)
@@ -1776,6 +1782,7 @@ class RadioPage(QWidget):
         self._disk_mode = False
         self._local_orbit = False
         self._local_bookmarked = False
+        self._player_bookmarked = False
         self._disk_track_active = False
         self._quality_hidden = False
 
@@ -1848,7 +1855,7 @@ class RadioPage(QWidget):
         self.quality_button.clicked.connect(
             lambda: self._open_sound_popup("quality", self.quality_button)
         )
-        self.more_button.clicked.connect(self._show_more_menu)
+        self.more_button.clicked.connect(self._on_more_button_clicked)
         self.volume_slider.valueChanged.connect(self.volumeChanged.emit)
         self.volume_slider.sliderPressed.connect(self._on_volume_pressed)
         self.volume_slider.sliderReleased.connect(self._on_volume_released)
@@ -1963,6 +1970,8 @@ class RadioPage(QWidget):
         if self._offline_mode and self._active_tab == "search":
             self.set_active_tab("wave")
         self._sync_orbit_icon()
+        if hasattr(self, "more_button"):
+            self._apply_local_player_buttons()
 
     def _sync_orbit_icon(self) -> None:
         """На активной орбите с собственной подписью иконка не нужна."""
@@ -2015,17 +2024,52 @@ class RadioPage(QWidget):
         self._quality_hidden = hidden
         self._layout_sound_extra()
 
+    def _hides_like_buttons(self) -> bool:
+        return bool(
+            self._disk_mode
+            or self._local_orbit
+            or (self._offline_mode and self._active_tab == "likes")
+        )
+
+    def _uses_bookmark_action(self) -> bool:
+        return self._hides_like_buttons()
+
+    def _apply_player_action_button(self) -> None:
+        bookmark_mode = self._uses_bookmark_action()
+        if bookmark_mode:
+            self.more_button.set_mode("bookmark")
+            self.more_button.set_active(self._player_bookmarked)
+            self.more_button.setToolTip(
+                "Убрать из закладок"
+                if self._player_bookmarked
+                else "В закладки"
+            )
+        else:
+            self.more_button.set_mode("more")
+            self.more_button.set_active(False)
+            self.more_button.setToolTip("")
+        self.more_button.setEnabled(
+            not (self._disk_mode or self._local_orbit) or self._disk_ready
+        )
+
     def _apply_local_player_buttons(self) -> None:
-        local = self._disk_mode or self._local_orbit
+        hide_likes = self._hides_like_buttons()
         self.dislike_button.setVisible(
-            not local and self._bottom_player_visible
+            not hide_likes and self._bottom_player_visible
         )
         self.like_button.setVisible(
-            not local and self._bottom_player_visible
+            not hide_likes and self._bottom_player_visible
         )
         self.more_button.setVisible(self._bottom_player_visible)
-        # В «Проводнике» меню папки доступно только после сканирования.
-        self.more_button.setEnabled(not local or self._disk_ready)
+        self._apply_player_action_button()
+        if hasattr(self, "controls_layout"):
+            self._fit_controls()
+
+    def _on_more_button_clicked(self) -> None:
+        if self._uses_bookmark_action():
+            self.bookmarkRequested.emit()
+            return
+        self._show_more_menu()
 
     def set_orbit_caption(
         self, text: str | None, closable: bool = False
@@ -2038,6 +2082,12 @@ class RadioPage(QWidget):
 
     def set_local_bookmarked(self, bookmarked: bool) -> None:
         self._local_bookmarked = bool(bookmarked)
+        self.set_player_bookmarked(bool(bookmarked))
+
+    def set_player_bookmarked(self, bookmarked: bool) -> None:
+        self._player_bookmarked = bool(bookmarked)
+        if hasattr(self, "more_button"):
+            self._apply_player_action_button()
 
     def set_local_orbit(
         self, active: bool, keep_caption: bool = False
@@ -3727,16 +3777,12 @@ class RadioPage(QWidget):
             self.seek,
             self.time_total,
         ):
-            local_hidden = (
-                self._disk_mode or self._local_orbit
-            ) and widget in {
+            local_hidden = self._hides_like_buttons() and widget in {
                 self.dislike_button,
                 self.like_button,
             }
             widget.setVisible(visible and not local_hidden)
-        self.more_button.setEnabled(
-            not (self._disk_mode or self._local_orbit) or self._disk_ready
-        )
+        self._apply_player_action_button()
         if visible:
             self._layout_bitrate()
         else:
@@ -4014,6 +4060,8 @@ class RadioPage(QWidget):
             self.searchAnimatedCoversChanged.emit(active)
 
     def _toggle_search_animated_covers(self, checked: bool) -> None:
+        if not self._search_tiles_in_groups:
+            return
         self.set_search_animated_covers(checked, notify=True)
 
     @property
@@ -4088,7 +4136,7 @@ class RadioPage(QWidget):
             return screen.availableGeometry()
         return QRect(self.mapToGlobal(QPoint(0, 0)), self.size())
 
-    def _open_search_view_menu(self) -> None:
+    def _build_search_view_menu(self) -> QMenu:
         menu = self._make_menu()
         action = menu.addAction("Обложки в категориях")
         action.setCheckable(True)
@@ -4097,6 +4145,7 @@ class RadioPage(QWidget):
         animated = menu.addAction("Анимированная обложка")
         animated.setCheckable(True)
         animated.setChecked(self._search_animated_covers)
+        animated.setEnabled(bool(self._search_tiles_in_groups))
         animated.triggered.connect(self._toggle_search_animated_covers)
         menu.addSeparator()
         add_tile_size_submenu(
@@ -4105,6 +4154,10 @@ class RadioPage(QWidget):
             self._select_search_tile_target,
             open_left=True,
         )
+        return menu
+
+    def _open_search_view_menu(self) -> None:
+        menu = self._build_search_view_menu()
         hint = menu.sizeHint()
         button = self.search_view_button
         point = button.mapToGlobal(
@@ -4944,6 +4997,8 @@ class RadioPage(QWidget):
             self._show_slow_hint()
         self._layout_nav()
         self._layout_pinned_waves()
+        if hasattr(self, "more_button"):
+            self._apply_local_player_buttons()
         self.update()
 
     def set_current_album_downloaded(self, downloaded: bool) -> None:

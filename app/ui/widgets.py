@@ -904,6 +904,17 @@ class RoundButton(QToolButton):
             painter.drawRoundedRect(QRectF(4.0, 14.0, 4.0, 6.0), 1.2, 1.2)
             painter.drawRoundedRect(QRectF(10.0, 10.0, 4.0, 10.0), 1.2, 1.2)
             painter.drawRoundedRect(QRectF(16.0, 5.5, 4.0, 14.5), 1.2, 1.2)
+        elif mode == "bookmark":
+            path = QPainterPath()
+            path.moveTo(5.5, 3.8)
+            path.lineTo(18.5, 3.8)
+            path.lineTo(18.5, 20.5)
+            path.lineTo(12.0, 15.4)
+            path.lineTo(5.5, 20.5)
+            path.closeSubpath()
+            painter.setBrush(color)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.drawPath(path)
         elif mode == "more":
             painter.setBrush(color)
             painter.setPen(Qt.PenStyle.NoPen)

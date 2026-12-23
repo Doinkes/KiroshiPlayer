@@ -4856,6 +4856,55 @@ def _visible_owns_audio_for(page: QWidget) -> bool:
     )
 
 
+def _visible_star_track_bookmark_ids_for(page) -> set[int]:  # noqa: ANN001
+    getter = getattr(page, "_visible_star_bookmarks", None)
+    if not callable(getter):
+        return set()
+    result: set[int] = set()
+    try:
+        data = getter()
+    except Exception:  # noqa: BLE001
+        return result
+    for raw in data.get("tracks", ()) or ():
+        try:
+            result.add(int(raw))
+        except (TypeError, ValueError):
+            continue
+    return result
+
+
+def _sync_player_bookmark_state_for(page, track=None) -> None:  # noqa: ANN001
+    page_radio = getattr(page, "radio_page", None)
+    setter = getattr(page_radio, "set_player_bookmarked", None)
+    if not callable(setter):
+        return
+    if track is None:
+        track = getattr(page_radio, "_track", None) or getattr(
+            page, "_current", None
+        )
+    if track is None:
+        return
+    context = getattr(page, "_play_context", None)
+    state: bool | None = None
+    if context in {"disk", "local"} or getattr(track, "is_disk", False):
+        disk_page = getattr(page, "disk_page", None)
+        tracker = getattr(disk_page, "track_bookmarked", None)
+        if not callable(tracker):
+            return
+        try:
+            state = bool(tracker(track))
+        except Exception:  # noqa: BLE001
+            state = False
+    elif getattr(page, "offline", False):
+        try:
+            track_id = int(track.id)
+        except (TypeError, ValueError):
+            return
+        state = track_id in _visible_star_track_bookmark_ids_for(page)
+    if state is not None:
+        setter(bool(state))
+
+
 class MainPage(QWidget):
     logoutRequested = Signal()
     loginRequested = Signal()
@@ -5380,6 +5429,9 @@ class MainPage(QWidget):
         )
         self.radio_page.localBookmarkRequested.connect(
             self._toggle_local_orbit_bookmark
+        )
+        self.radio_page.bookmarkRequested.connect(
+            self._toggle_player_bookmark
         )
         self.radio_page.repeatModeChanged.connect(self._repeat_mode_changed)
         self.radio_page.searchTilesChanged.connect(
@@ -6882,6 +6934,7 @@ class MainPage(QWidget):
             markers=_seek_markers_for(track),
         )
         self.radio_page.set_track_downloaded(False)
+        _sync_player_bookmark_state_for(self, track)
         _apply_seek_markers_for(self, track)
         stream_url = str(getattr(track, "stream_url", "") or "")
         self._pending_bitrate_text = (
@@ -8055,6 +8108,7 @@ class MainPage(QWidget):
     ) -> None:
         if not checked:
             self._on_disk_bookmark_removal(entry)
+            _sync_player_bookmark_state_for(self)
             return
         op_key, star_keys, _disk_keys = self._bookmark_keys_for_disk_entry(
             entry
@@ -8084,6 +8138,7 @@ class MainPage(QWidget):
                     artists.add(artist_key)
                     changed = True
         if not changed:
+            _sync_player_bookmark_state_for(self)
             return
         self.settings.bookmarks = {
             "tracks": sorted(tracks),
@@ -8091,6 +8146,7 @@ class MainPage(QWidget):
             "artists": sorted(artists),
         }
         self._reload_bookmarks(sync_disk=False)
+        _sync_player_bookmark_state_for(self)
 
     def _on_disk_bookmark_removal(self, entry) -> None:  # noqa: ANN001
         op_key, star_keys, disk_keys = self._bookmark_keys_for_disk_entry(
@@ -8104,6 +8160,7 @@ class MainPage(QWidget):
         )
         # Сразу убираем парную закладку из «Звёзд», пока идёт отсчёт.
         self._reload_bookmarks()
+        _sync_player_bookmark_state_for(self)
 
     def _on_disk_bookmarks_cleared(self) -> None:
         self._cancel_bookmark_removals()
@@ -8119,6 +8176,7 @@ class MainPage(QWidget):
             [],
             only=self.settings.likes_bookmarks_only,
         )
+        _sync_player_bookmark_state_for(self)
 
     def _reload_bookmarks(self, sync_disk: bool = True) -> None:
         data = self._visible_star_bookmarks()
@@ -8347,6 +8405,7 @@ class MainPage(QWidget):
                 disk_keys,
                 "Закладка удалится через 4 сек",
             )
+            _sync_player_bookmark_state_for(self)
             return
 
         self._cancel_bookmark_removal(op_key)
@@ -8382,6 +8441,7 @@ class MainPage(QWidget):
             )
         else:
             self._mirror_star_bookmark(kind, value, True, affected)
+        _sync_player_bookmark_state_for(self)
 
     def _clear_bookmarks(self) -> None:
         data = self.settings.bookmarks
@@ -9305,6 +9365,7 @@ class MainPage(QWidget):
                 self._mode = "wave"
                 self.radio_page.show_search(False)
                 self.radio_page.set_active_tab("wave")
+        _sync_player_bookmark_state_for(self)
         self._update_pinned_state()
 
     def _on_offline_mode_toggled(self, enabled: bool) -> None:
@@ -11654,6 +11715,7 @@ class MainPage(QWidget):
             markers=_seek_markers_for(track),
         )
         self.radio_page.set_track_downloaded(False)
+        _sync_player_bookmark_state_for(self, track)
         _apply_seek_markers_for(self, track)
         stream_url = str(getattr(track, "stream_url", "") or "")
         self._pending_bitrate_text = (
@@ -11744,6 +11806,35 @@ class MainPage(QWidget):
             return
         checked = self.disk_page.toggle_track_bookmark(track)
         self.radio_page.set_local_bookmarked(checked)
+
+    def _toggle_player_bookmark(self) -> None:
+        context = getattr(self, "_play_context", None)
+        if context == "local":
+            self._toggle_local_orbit_bookmark()
+            return
+        if context == "disk" or getattr(
+            self.radio_page, "_disk_mode", False
+        ):
+            track = self._current or self._disk_track
+            if track is None:
+                return
+            checked = self.disk_page.toggle_track_bookmark(track)
+            self.radio_page.set_local_bookmarked(checked)
+            _sync_player_bookmark_state_for(self, track)
+            return
+        if self.offline:
+            track = self._current or self._likes_track
+            if track is None:
+                return
+            try:
+                track_id = int(track.id)
+            except (TypeError, ValueError):
+                return
+            bookmarked = (
+                track_id in _visible_star_track_bookmark_ids_for(self)
+            )
+            self._set_bookmark("tracks", track_id, not bookmarked)
+            _sync_player_bookmark_state_for(self, track)
 
     def _start_local_orbit(
         self,
@@ -12481,6 +12572,7 @@ class MainPage(QWidget):
         self.radio_page.set_track_downloaded(
             int(track.id) in self._downloaded_ids
         )
+        _sync_player_bookmark_state_for(self, track)
 
     def _clear_track_info(self) -> None:
         """Убирает старый битрейт и формат до начала нового воспроизведения."""
