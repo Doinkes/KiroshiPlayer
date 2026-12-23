@@ -3635,6 +3635,7 @@ class LazyTileGrid(QWidget):
         self._columns_override = columns_override
         self._fixed_tile_height = fixed_tile_height
         self._anchor_token = 0
+        self._content_token = 0
         self._scroll_anim = QVariantAnimation(self)
         self._scroll_anim.setDuration(280)
         self._scroll_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
@@ -3709,17 +3710,31 @@ class LazyTileGrid(QWidget):
         *,
         reset_scroll: bool = True,
     ) -> None:
-        self._release_all()
-        self._items = list(items)
-        if factory is not None:
-            self._factory = factory
-        if reset_scroll:
-            self.scroll.verticalScrollBar().setValue(0)
-        self._relayout(force=True)
-        self._materialize()
+        self._content_token += 1
+        token = self._content_token
+        self.setUpdatesEnabled(False)
+        try:
+            self._release_all()
+            self._items = list(items)
+            if factory is not None:
+                self._factory = factory
+            if reset_scroll:
+                self.scroll.verticalScrollBar().setValue(0)
+            self._relayout(force=True)
+            self._materialize()
+        finally:
+            QTimer.singleShot(
+                0, lambda token=token: self._finish_content_update(token)
+            )
+        QTimer.singleShot(0, self._materialize)
+
+    def _finish_content_update(self, token: int) -> None:
+        if token != self._content_token:
+            return
+        self.setUpdatesEnabled(True)
         self.content.update()
         self.scroll.viewport().update()
-        QTimer.singleShot(0, self._materialize)
+        self.update()
 
     def clear(self) -> None:
         self.set_items([], None)

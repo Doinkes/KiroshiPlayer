@@ -1338,6 +1338,7 @@ class DiskBookmarksView(QWidget):
         self._current_id: int | None = None
         self._playing = False
         self._animated_covers = False
+        self._content_token = 0
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
@@ -1412,6 +1413,8 @@ class DiskBookmarksView(QWidget):
         *,
         preserve_scroll: bool = False,
     ) -> None:
+        self._content_token += 1
+        token = self._content_token
         if preserve_scroll:
             bar = self.scroll.verticalScrollBar()
             if not self._restoring_scroll:
@@ -1429,6 +1432,7 @@ class DiskBookmarksView(QWidget):
             self._at_bottom = False
             self._scroll_anchor = None
             self._restoring_scroll = False
+        self.setUpdatesEnabled(False)
         for section in self._sections:
             # Убираем старую секцию из раскладки и прячем до удаления.
             # setParent(None) делал её отдельным окном: при быстрой
@@ -1472,6 +1476,19 @@ class DiskBookmarksView(QWidget):
             self._scroll_restore_timer.start(0)
         else:
             self.scroll.verticalScrollBar().setValue(0)
+        QTimer.singleShot(
+            0, lambda token=token: self._finish_sections_render(token)
+        )
+
+    def _finish_sections_render(self, token: int) -> None:
+        if token != self._content_token:
+            return
+        self.content.updateGeometry()
+        self._content_layout.activate()
+        self.setUpdatesEnabled(True)
+        self.content.update()
+        self.scroll.viewport().update()
+        self.update()
 
     def _capture_scroll_anchor(self) -> tuple[str, str, int] | None:
         viewport = self.scroll.viewport()
@@ -2701,6 +2718,7 @@ class DiskPage(QWidget):
 
     def _refresh_after_bookmark_change(self) -> None:
         if self._settings.disk_bookmarks_only:
+            self._freeze_view_build()
             self._built_views.clear()
             for page in self._grid_pages():
                 page.grid.set_entries([])

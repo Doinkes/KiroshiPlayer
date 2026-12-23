@@ -1663,6 +1663,7 @@ class LikesBookmarksView(QWidget):
         self._album_cards: dict[str, LikesCard] = {}
         self._artist_cards: dict[str, LikesCard] = {}
         self._animated_covers = False
+        self._content_token = 0
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -1873,6 +1874,8 @@ class LikesBookmarksView(QWidget):
         *,
         preserve_scroll: bool = False,
     ) -> None:
+        self._content_token += 1
+        token = self._content_token
         if preserve_scroll:
             bar = self.scroll.verticalScrollBar()
             if not self._restoring_scroll:
@@ -1890,6 +1893,10 @@ class LikesBookmarksView(QWidget):
             self._at_bottom = False
             self._scroll_anchor = None
             self._restoring_scroll = False
+        # Собираем новую сетку без промежуточной отрисовки: старые
+        # секции скрываются, новые получают геометрию до включения
+        # обновлений, поэтому при переключении закладки нет мерцания.
+        self.setUpdatesEnabled(False)
         for section in self._sections:
             self._content_layout.removeWidget(section)
             section.hide()
@@ -1929,6 +1936,32 @@ class LikesBookmarksView(QWidget):
             self._scroll_restore_timer.start(0)
         else:
             self.scroll.verticalScrollBar().setValue(0)
+        QTimer.singleShot(
+            0,
+            lambda token=token, keep_scroll=preserve_scroll: (
+                self._finish_content_render(token, keep_scroll)
+            ),
+        )
+
+    def _finish_content_render(
+        self, token: int, preserve_scroll: bool
+    ) -> None:
+        if token != self._content_token:
+            return
+        self.content.updateGeometry()
+        self._content_layout.activate()
+        for section in self._sections:
+            section.prepare_for_focus()
+        if preserve_scroll:
+            self._restore_scroll()
+            self._scroll_restore_left = max(
+                1, self._scroll_restore_left
+            )
+            self._scroll_restore_timer.start(0)
+        self.setUpdatesEnabled(True)
+        self.content.update()
+        self.scroll.viewport().update()
+        self.update()
 
     def _capture_scroll_anchor(self) -> tuple[str, str, int] | None:
         viewport = self.scroll.viewport()
@@ -2207,6 +2240,11 @@ class TrackPage(QWidget):
         self._focus_timer.setSingleShot(True)
         self._focus_timer.setInterval(0)
         self._focus_timer.timeout.connect(self._apply_pending_focus)
+        self._render_timer = QTimer(self)
+        self._render_timer.setSingleShot(True)
+        self._render_timer.setInterval(24)
+        self._render_timer.timeout.connect(self._flush_scheduled_render)
+        self._render_pending = False
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 6)
@@ -2741,7 +2779,18 @@ class TrackPage(QWidget):
             self.artists_grid_page.sync_bookmarks(icon_keys)
             self.bookmarks_view.set_bookmarked_artists(icon_keys)
         if self._bookmarks_only and not (keep_visible and not enabled):
-            self.render()
+            self._schedule_render()
+
+    def _schedule_render(self) -> None:
+        """Объединяет частые переключения закладок в один кадр."""
+        self._render_pending = True
+        self._render_timer.start()
+
+    def _flush_scheduled_render(self) -> None:
+        if not self._render_pending:
+            return
+        self._render_pending = False
+        self.render()
 
     def set_bookmarks_only(
         self,
@@ -2906,6 +2955,9 @@ class TrackPage(QWidget):
         self.tracksViewChanged.emit(visible)
 
     def render(self) -> None:
+        if self._render_timer.isActive():
+            self._render_timer.stop()
+        self._render_pending = False
         if self._nav_stack:
             kind, key = self._nav_stack[-1]
             if kind == "album":
@@ -8638,6 +8690,9 @@ class MainPage(QWidget):
         self._likes_all_loading = False
         self._likes_all_loaded = True
         self._likes_all_tracks = list(tracks or [])
+        adopt = getattr(self, "_adopt_online_metadata_for_displayed", None)
+        if callable(adopt):
+            adopt(self._likes_all_tracks)
         if self._restore_stars_orbit:
             self._restore_stars_orbit_from_tracks(self._likes_all_tracks)
         if self._restore_likes_track_id:
@@ -8881,6 +8936,9 @@ class MainPage(QWidget):
             self.likes_page.list.set_tracks(tracks, self._is_liked)
         else:
             self.likes_page.list.append_tracks(tracks, self._is_liked)
+        adopt = getattr(self, "_adopt_online_metadata_for_displayed", None)
+        if callable(adopt):
+            adopt(tracks)
         if self._play_context == "likes" and self._current is not None:
             self.likes_page.list.set_playing(int(self._current.id))
             self.likes_page.list.set_play_state(self.player.is_playing)
@@ -9812,6 +9870,31 @@ class MainPage(QWidget):
             track_cover_url(track, "400x400"), "400x400"
         )
         self._update_bitrate(track)
+
+    def _adopt_online_metadata_for_displayed(
+        self, tracks
+    ) -> None:
+        """????????? ??????-???????? ???????? ????? ??????? ???????."""
+        displayed = getattr(self.radio_page, "_track", None)
+        if displayed is None:
+            return
+        try:
+            track_id = int(getattr(displayed, "id", 0) or 0)
+        except (TypeError, ValueError):
+            return
+        if track_id <= 0:
+            return
+        for track in tracks or []:
+            if track is None or track is displayed:
+                continue
+            try:
+                if int(getattr(track, "id", 0) or 0) != track_id:
+                    continue
+            except (TypeError, ValueError):
+                continue
+            generation = getattr(self, "_account_generation", 0)
+            self._apply_online_track_metadata(track, track_id, generation)
+            return
 
     def _leave_offline(self, profile) -> None:
         display_track = getattr(self.radio_page, "_track", None)
