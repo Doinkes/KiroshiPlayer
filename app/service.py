@@ -274,6 +274,7 @@ class MusicService:
         self._likes_cache: dict[str, Any] | None = None
         self._file_meta_cache: dict[str, tuple[float, int, dict[str, Any]]] = {}
         self._offline_tracks_cache: list[OfflineTrack] | None = None
+        self._offline_mode = False
         self._active_load: int | None = None
         self._device_client: Client | None = None
         self._album_index_lock = threading.RLock()
@@ -2309,6 +2310,9 @@ class MusicService:
                     break
                 current = current.parent
 
+    def set_offline_mode(self, offline: bool) -> None:
+        self._offline_mode = bool(offline)
+
     def downloaded_playback_source(
         self,
         track: Track,
@@ -2323,6 +2327,11 @@ class MusicService:
             if progress is not None:
                 progress(100)
             return "file", path, "", 0
+        if self._offline_mode:
+            raise ServiceError(
+                "Файл трека не найден в папке загрузок. "
+                "Проверьте папку загрузок или скачайте трек заново."
+            )
         return self.playback_source(track, quality, progress)
 
     def _direct_url(self, track_id: int, quality: str) -> tuple[str, int]:

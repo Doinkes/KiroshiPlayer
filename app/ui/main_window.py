@@ -4934,6 +4934,21 @@ def _visible_star_track_bookmark_ids_for(page) -> set[int]:  # noqa: ANN001
     return result
 
 
+def _downloads_scan_pending_for(page) -> bool:  # noqa: ANN001
+    return int(getattr(page, "_downloads_scan_generation", 0) or 0) > int(
+        getattr(page, "_downloads_scan_completed_generation", 0) or 0
+    )
+
+
+def _sync_service_offline_mode_for(page) -> None:  # noqa: ANN001
+    setter = getattr(getattr(page, "service", None), "set_offline_mode", None)
+    if callable(setter):
+        try:
+            setter(bool(getattr(page, "offline", False)))
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def _sync_player_bookmark_state_for(page, track=None) -> None:  # noqa: ANN001
     page_radio = getattr(page, "radio_page", None)
     setter = getattr(page_radio, "set_player_bookmarked", None)
@@ -5014,6 +5029,8 @@ class MainPage(QWidget):
         self._startup_liked_snapshot: set[int] | None = None
         self._startup_same_account = False
         self._downloads_scan_generation = 0
+        self._downloads_scan_completed_generation = 0
+        self._offline_waiting_for_scan = False
         self._autoplay_next_start = False
         self._current: Track | None = None
         self._play_token = 0
@@ -5655,6 +5672,8 @@ class MainPage(QWidget):
         self._startup_liked_snapshot = None
         self._startup_same_account = False
         self._downloads_scan_generation += 1
+        self._downloads_scan_completed_generation = 0
+        self._offline_waiting_for_scan = False
         self._dl_generation += 1
         self._dl_active = False
         self._dl_paused = False
@@ -5853,6 +5872,7 @@ class MainPage(QWidget):
         self.reset()
         self._quiet_startup = bool(quiet)
         self.offline = bool(profile.get("offline")) or self.settings.offline_mode
+        _sync_service_offline_mode_for(self)
         self._startup_likes_pending = self.settings.download_likes_on_start
         self._download_drive_present = self._download_drive_available()
         self._drive_timer.start()
@@ -8920,6 +8940,10 @@ class MainPage(QWidget):
     def _finish_likes_error(self, message: str) -> None:
         self._likes_loading = False
         self._likes_started = True
+        if self.offline:
+            self.likes_page.list.clear_tracks()
+            self._likes_all_tracks = []
+            self._like_ids = []
         if not self.likes_page.list.tracks:
             if self.offline:
                 self.likes_page.show_empty(
@@ -9187,6 +9211,10 @@ class MainPage(QWidget):
     def _load_offline_likes_async(self) -> None:
         if self._likes_loading:
             return
+        if _downloads_scan_pending_for(self):
+            self._offline_waiting_for_scan = True
+            self.likes_page.show_loading("Загружаем «Звёзды»…")
+            return
         self._likes_loading = True
         self._offline_likes_request += 1
         request = self._offline_likes_request
@@ -9213,6 +9241,11 @@ class MainPage(QWidget):
     def _load_offline_orbit(self, reset: bool) -> None:
         if self._wave_loading:
             return
+        if _downloads_scan_pending_for(self):
+            self._wave_loading = False
+            self._offline_waiting_for_scan = True
+            self.radio_page.set_loading(True, orbit=True)
+            return
         self._wave_loading = True
         if reset or not self._offline_pool:
             self.radio_page.set_loading(True, orbit=True)
@@ -9236,6 +9269,18 @@ class MainPage(QWidget):
             return
         if self._start_offline_local_orbit_fallback(reset, generation):
             return
+
+    def _resume_offline_after_scan(self) -> None:
+        if not getattr(self, "_offline_waiting_for_scan", False):
+            return
+        if not getattr(self, "offline", False):
+            self._offline_waiting_for_scan = False
+            return
+        if _downloads_scan_pending_for(self):
+            return
+        self._offline_waiting_for_scan = False
+        self._load_offline_likes_async()
+        self._load_wave(reset=True)
 
     def _offline_local_library_tracks(self) -> list:
         disk_page = getattr(self, "disk_page", None)
@@ -9993,6 +10038,7 @@ class MainPage(QWidget):
             and not preserve_local_orbit
         )
         self.offline = True
+        _sync_service_offline_mode_for(self)
         self._clear_orbit_shuffle_session()
         self._offline_shuffle = True
         self._offline_local_orbit_pending = 0
@@ -10036,12 +10082,20 @@ class MainPage(QWidget):
             self.radio_page.set_seed_wave(None)
         self._apply_offline_ui()
         self._apply_cached_avatar()
-        self._load_offline_likes_async()
         if preserve_local_orbit:
-            pass
+            self._offline_waiting_for_scan = False
+            self._load_offline_likes_async()
         else:
             self._sync_orbit_repeat_ui()
-            self._load_wave(reset=True)
+            if _downloads_scan_pending_for(self):
+                self._offline_waiting_for_scan = True
+                self._likes_loading = False
+                self.likes_page.show_loading("Загружаем «Звёзды»…")
+                self.radio_page.set_loading(True, orbit=True)
+            else:
+                self._offline_waiting_for_scan = False
+                self._load_offline_likes_async()
+                self._load_wave(reset=True)
         self._toast("Офлайн-режим включён")
 
     def _refresh_online_track_metadata(self, track) -> None:  # noqa: ANN001
@@ -10133,6 +10187,8 @@ class MainPage(QWidget):
         if isinstance(profile, dict):
             self.service.cache_profile(profile)
         self.offline = False
+        _sync_service_offline_mode_for(self)
+        self._offline_waiting_for_scan = False
         self._offline_local_orbit_pending = 0
         was_disk_playing = (
             self._play_context == "disk" and self.player.is_playing
@@ -15242,6 +15298,7 @@ class MainPage(QWidget):
     def _on_downloads_scanned(self, ids, generation: int) -> None:
         if generation != self._downloads_scan_generation:
             return
+        self._downloads_scan_completed_generation = generation
         self._downloaded_ids = {int(value) for value in (ids or [])}
         self.likes_page.list.set_downloaded_ids(self._downloaded_ids)
         self.album_page.list.set_downloaded_ids(self._downloaded_ids)
@@ -15250,13 +15307,16 @@ class MainPage(QWidget):
         self._apply_star_bookmarks_to_disk()
         self._startup_downloads_ready = True
         self._maybe_startup_likes_download()
+        self._resume_offline_after_scan()
         self._maybe_startup_ready()
 
     def _on_downloads_error(self, generation: int) -> None:
         if generation != self._downloads_scan_generation:
             return
+        self._downloads_scan_completed_generation = generation
         # Ошибка сканирования не должна задерживать стартовое окно.
         self._startup_downloads_ready = True
+        self._resume_offline_after_scan()
         self._maybe_startup_ready()
 
     def _on_album_downloads_scanned(self, records, generation: int) -> None:
