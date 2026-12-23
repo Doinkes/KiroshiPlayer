@@ -42,7 +42,6 @@ from app.animated_cover import (
     art_supersample_factor,
     cover_geometry,
     paint_animated_cover,
-    pattern_seed_for,
     reset_spin_boost,
     spin_degrees_between,
     spin_motion_blur_strength,
@@ -559,10 +558,6 @@ class CoverView(QWidget):
     def is_spinning(self) -> bool:
         return self._spin_timer.isActive()
 
-    def _uses_animated_pattern(self) -> bool:
-        url = self._url or ""
-        return not url
-
     def set_animated_mode(self, mode: str | None) -> None:
         """Переключает обложку между обычной и анимированным диском."""
         if mode not in (None, COVER_MODE_DISC, COVER_MODE_CASE):
@@ -576,7 +571,6 @@ class CoverView(QWidget):
             mode is not None
             and self._pixmap is None
             and self._key
-            and not self._uses_animated_pattern()
             and not self._requested
         ):
             self._ensure_source()
@@ -679,11 +673,7 @@ class CoverView(QWidget):
         mode = self._animated_mode
         if mode is None:
             return
-        if (
-            self._pixmap is None
-            and not self._requested
-            and not self._uses_animated_pattern()
-        ):
+        if self._pixmap is None and not self._requested:
             self._ensure_source()
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -698,10 +688,6 @@ class CoverView(QWidget):
         source = self._pixmap
         if source is not None and source.isNull():
             source = None
-        url = self._url or ""
-        pattern_seed: int | None = None
-        if source is None and not url:
-            pattern_seed = pattern_seed_for(self._key or "disc")
         blur = self._motion_blur_strength()
         supersample = art_supersample_factor(
             min(self.width(), self.height()),
@@ -718,7 +704,6 @@ class CoverView(QWidget):
             self._spin_angle,
             source,
             overlay,
-            pattern_seed,
             blur,
             supersample,
         )
@@ -740,8 +725,7 @@ class CoverView(QWidget):
         self._disc_source_key = None
         if key:
             if self._animated_mode is not None:
-                if not self._uses_animated_pattern():
-                    self._ensure_source()
+                self._ensure_source()
             else:
                 self._try_cached_rendered()
                 if self._rendered is None:
@@ -804,7 +788,7 @@ class CoverView(QWidget):
 
     def is_cover_missing(self) -> bool:
         """Нужна ли обложка, но ни исходника, ни готовой картинки ещё нет."""
-        if not self._key or self._uses_animated_pattern():
+        if not self._key:
             return False
         return self._pixmap is None and self._rendered is None
 
@@ -870,7 +854,7 @@ class CoverView(QWidget):
         super().resizeEvent(event)
         self._rendered = None
         if self._animated_mode is not None:
-            if self._pixmap is None and not self._uses_animated_pattern():
+            if self._pixmap is None:
                 self._ensure_source()
             self.update()
             return

@@ -11,7 +11,6 @@ from __future__ import annotations
 import math
 import random
 import time
-import zlib
 from collections import OrderedDict
 
 from PySide6.QtCore import QPointF, QRectF, Qt
@@ -546,139 +545,6 @@ def _paint_blank_disc_art(
     )
 
 
-def pattern_seed_for(text: str) -> int:
-    """Стабильное зерно узора для трека без настоящей обложки."""
-    return zlib.crc32(str(text or "disc").encode("utf-8")) & 0xFFFFFFFF
-
-
-def _sparkle_path(px: float, py: float, size: float) -> QPainterPath:
-    inner = size * 0.16
-    path = QPainterPath(QPointF(px, py - size))
-    path.quadTo(QPointF(px + inner, py - inner), QPointF(px + size, py))
-    path.quadTo(QPointF(px + inner, py + inner), QPointF(px, py + size))
-    path.quadTo(QPointF(px - inner, py + inner), QPointF(px - size, py))
-    path.quadTo(QPointF(px - inner, py - inner), QPointF(px, py - size))
-    path.closeSubpath()
-    return path
-
-
-def _paint_disc_pattern(
-    painter: QPainter, R: float, seed: int
-) -> None:
-    """Узор на диске для треков без обложки (вместо текста-заглушки).
-
-    Рисуется в локальных координатах диска (центр в 0,0) и вращается
-    вместе с печатью.
-    """
-    rng = random.Random(int(seed))
-    art_ring = _ring_path(0.0, 0.0, R * R_ART_OUT, R * R_ART_IN)
-    painter.save()
-    painter.setClipPath(art_ring, Qt.ClipOperation.IntersectClip)
-    _paint_blank_disc_art(painter, 0.0, 0.0, R)
-
-    hue = int(seed) % 360
-    primary = QColor.fromHsv(hue, 118, 242, 255)
-    secondary = QColor.fromHsv((hue + 148) % 360, 128, 236, 255)
-    deep = QColor.fromHsv((hue + 35) % 360, 175, 148, 255)
-    light = QColor.fromHsv((hue + 70) % 360, 70, 250, 255)
-    phase = rng.uniform(0.0, math.tau)
-
-    # Широкие дуги-волны, задающие рисунок печати.
-    painter.setBrush(Qt.BrushStyle.NoBrush)
-    for radius_ratio, start, span, color, width_ratio in (
-        (0.585, 12.0 + rng.uniform(0.0, 40.0), 86.0, primary, 0.085),
-        (0.435, 195.0 + rng.uniform(0.0, 40.0), 72.0, secondary, 0.062),
-        (0.735, 285.0 + rng.uniform(0.0, 30.0), 58.0, deep, 0.042),
-    ):
-        arc_color = QColor(color)
-        arc_color.setAlpha(120)
-        pen = QPen(arc_color, R * width_ratio)
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        painter.setPen(pen)
-        rr = R * radius_ratio
-        painter.drawArc(QRectF(-rr, -rr, rr * 2.0, rr * 2.0), int(start * 16), int(span * 16))
-
-    # Концентрические кольца.
-    for ratio, color, width_ratio, alpha in (
-        (0.315, deep, 0.052, 242),
-        (0.362, light, 0.017, 232),
-        (0.905, deep, 0.022, 224),
-        (0.945, light, 0.011, 200),
-    ):
-        ring_color = QColor(color)
-        ring_color.setAlpha(alpha)
-        painter.setPen(QPen(ring_color, R * width_ratio))
-        painter.drawEllipse(QPointF(0.0, 0.0), R * ratio, R * ratio)
-
-    # Пунктирное кольцо.
-    dash_color = QColor(secondary)
-    dash_color.setAlpha(225)
-    dash_pen = QPen(dash_color, R * 0.020)
-    dash_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-    dash_pen.setDashPattern([1.8, 2.4])
-    painter.setPen(dash_pen)
-    painter.drawEllipse(QPointF(0.0, 0.0), R * 0.585, R * 0.585)
-
-    # Радиальные насечки.
-    for index in range(36):
-        angle = phase + index * math.tau / 36.0
-        major = index % 3 == 0
-        outer = R * 0.860
-        inner = R * (0.792 if major else 0.816)
-        tick_color = QColor(deep if major else primary)
-        tick_color.setAlpha(235 if major else 170)
-        pen = QPen(tick_color, R * (0.017 if major else 0.009))
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        painter.setPen(pen)
-        painter.drawLine(
-            QPointF(math.cos(angle) * inner, math.sin(angle) * inner),
-            QPointF(math.cos(angle) * outer, math.sin(angle) * outer),
-        )
-
-    # Кружки-бисерины по окружности.
-    for index in range(12):
-        angle = phase + index * math.tau / 12.0 + 0.18
-        rr = R * (0.665 if index % 2 == 0 else 0.675)
-        center = QPointF(math.cos(angle) * rr, math.sin(angle) * rr)
-        dot_color = (primary, secondary, deep)[index % 3]
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(dot_color)
-        painter.drawEllipse(center, R * 0.032, R * 0.032)
-        painter.setBrush(light)
-        painter.drawEllipse(
-            QPointF(center.x() - R * 0.008, center.y() - R * 0.009),
-            R * 0.010,
-            R * 0.010,
-        )
-
-    # Декоративные четырёхлучевые звёздочки.
-    for index in range(5):
-        angle = phase + index * math.tau / 5.0 + rng.uniform(-0.35, 0.35)
-        radius = R * rng.uniform(0.46, 0.74)
-        size = R * rng.uniform(0.052, 0.086)
-        star_color = QColor((secondary, light, primary)[index % 3])
-        star_color.setAlpha(240)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(star_color)
-        painter.drawPath(
-            _sparkle_path(
-                math.cos(angle) * radius,
-                math.sin(angle) * radius,
-                size,
-            )
-        )
-        small_angle = angle + 0.42
-        painter.setBrush(QColor(255, 255, 255, 215))
-        painter.drawPath(
-            _sparkle_path(
-                math.cos(small_angle) * (radius + R * 0.045),
-                math.sin(small_angle) * (radius + R * 0.045),
-                size * 0.36,
-            )
-        )
-    painter.restore()
-
-
 def _vgradient(x: float, y0: float, y1: float, top: QColor, bottom: QColor) -> QLinearGradient:
     gradient = QLinearGradient(x, y0, x, y1)
     gradient.setColorAt(0.0, top)
@@ -1092,21 +958,17 @@ def art_supersample_factor(
     return max(1, min(ART_SUPERSAMPLE_MAX, factor))
 
 
-def _paint_disc_art_source(
+def _paint_disc_art(
     painter: QPainter,
     radius: float,
-    source: QPixmap | None,
+    source: QPixmap,
     src: QRectF,
-    pattern_seed: int | None,
 ) -> None:
-    if source is not None and not source.isNull():
-        painter.drawPixmap(
-            QRectF(-radius, -radius, radius * 2.0, radius * 2.0),
-            source,
-            src,
-        )
-    else:
-        _paint_disc_pattern(painter, radius, int(pattern_seed or 0))
+    painter.drawPixmap(
+        QRectF(-radius, -radius, radius * 2.0, radius * 2.0),
+        source,
+        src,
+    )
 
 
 def paint_animated_cover(
@@ -1117,22 +979,17 @@ def paint_animated_cover(
     angle: float,
     source: QPixmap | None,
     overlay: QPixmap,
-    pattern_seed: int | None = None,
     motion_blur: float = 0.0,
     supersample: int = 1,
 ) -> None:
-    """Рисует диск (с печатью, узором или пустой) и накладывает
-    статичный слой."""
+    """Рисует диск (с печатью или пустой) и накладывает статичный слой."""
     side = max(1.0, min(float(width), float(height)))
     offset_x = (float(width) - side) / 2.0
     offset_y = (float(height) - side) / 2.0
     scale = side / SCALE
     cx, cy, radius = cover_geometry(mode)
     art_ring = _ring_path(cx, cy, radius * R_ART_OUT, radius * R_ART_IN)
-    has_art = (
-        (source is not None and not source.isNull())
-        or pattern_seed is not None
-    )
+    has_art = source is not None and not source.isNull()
     blur = max(0.0, min(1.0, float(motion_blur)))
     trail = MOTION_BLUR_TRAIL_DEG * blur
     samples = MOTION_BLUR_SAMPLES if blur > 0.02 and trail > 0.5 else 1
@@ -1143,8 +1000,8 @@ def paint_animated_cover(
     if samples > 1:
         ss = 1
 
-    sw = float(source.width()) if source is not None else 0.0
-    sh = float(source.height()) if source is not None else 0.0
+    sw = float(source.width()) if has_art else 0.0
+    sh = float(source.height()) if has_art else 0.0
     side_src = min(sw, sh)
     src = QRectF(
         (sw - side_src) / 2.0,
@@ -1174,9 +1031,7 @@ def paint_animated_cover(
         canvas_painter.setClipPath(art_ring, Qt.ClipOperation.IntersectClip)
         canvas_painter.translate(cx, cy)
         canvas_painter.rotate(angle)
-        _paint_disc_art_source(
-            canvas_painter, radius, source, src, pattern_seed
-        )
+        _paint_disc_art(canvas_painter, radius, source, src)
         canvas_painter.restore()
         canvas_painter.end()
         target_px = max(1, int(round(side * dpr)))
@@ -1209,9 +1064,7 @@ def paint_animated_cover(
             if samples <= 1:
                 painter.translate(cx, cy)
                 painter.rotate(angle)
-                _paint_disc_art_source(
-                    painter, radius, source, src, pattern_seed
-                )
+                _paint_disc_art(painter, radius, source, src)
             else:
                 # Смаз движения: усредняем несколько положений печати вдоль
                 # дуги следа. Каждый следующий слой рисуется с весом w_i,
@@ -1226,9 +1079,7 @@ def paint_animated_cover(
                     painter.setOpacity(weight / cumulative)
                     painter.translate(cx, cy)
                     painter.rotate(sample_angle)
-                    _paint_disc_art_source(
-                        painter, radius, source, src, pattern_seed
-                    )
+                    _paint_disc_art(painter, radius, source, src)
                     painter.restore()
             painter.restore()
         else:
