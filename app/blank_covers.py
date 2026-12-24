@@ -607,12 +607,7 @@ def render_blank_cover_print(
     return image
 
 
-def render_generated_cover_url(url: str, size: str) -> QImage:
-    """Обложка по адресу ``generated-cover:`` под запрошенный размер."""
-    from app.generated_covers import cover_variant_for_digest
-
-    digest, title = parse_generated_cover_url(url)
-    variant = cover_variant_for_digest(digest)
+def _generated_cover_side(size: str) -> int:
     side = 200
     try:
         width_text, height_text = size.split("x", 1)
@@ -622,4 +617,24 @@ def render_generated_cover_url(url: str, size: str) -> QImage:
         width = height = 0
     if width > 0 and height > 0:
         side = min(max(width, height), 600)
-    return render_blank_cover(side, variant, title)
+    return side
+
+
+def render_generated_cover_url(url: str, size: str) -> QImage:
+    """Обложка по адресу ``generated-cover:`` под запрошенный размер."""
+    from app.generated_covers import cover_variant_for_digest
+
+    digest, title = parse_generated_cover_url(url)
+    variant = cover_variant_for_digest(digest)
+    return render_blank_cover(_generated_cover_side(size), variant, title)
+
+
+def render_generated_cover_print_url(url: str, size: str) -> QImage:
+    """Прозрачный слой печати болванки по адресу ``generated-cover:``."""
+    from app.generated_covers import cover_variant_for_digest
+
+    digest, title = parse_generated_cover_url(url)
+    variant = cover_variant_for_digest(digest)
+    return render_blank_cover_print(
+        _generated_cover_side(size), variant, title
+    )

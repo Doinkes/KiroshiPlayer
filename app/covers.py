@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import threading
 import time
 from collections import OrderedDict
 
@@ -52,8 +53,8 @@ from app.animation_rate import (
     configure_animation_timer,
 )
 from app.blank_covers import (
-    render_blank_cover_print,
     render_blank_cover_surface,
+    render_generated_cover_print_url,
     render_generated_cover_url,
 )
 from app.config import COVER_CACHE_DIR
@@ -96,6 +97,169 @@ def _prepare_disc_source(source: QPixmap, target_px: int) -> QPixmap:
             Qt.TransformationMode.SmoothTransformation,
         )
     return pixmap
+
+
+_DISC_SOURCE_CACHE: OrderedDict[tuple[int, int], QPixmap] = OrderedDict()
+_DISC_SOURCE_CACHE_PIXELS = 16_000_000
+_GENERATED_LAYER_CACHE: OrderedDict[tuple, QPixmap] = OrderedDict()
+_GENERATED_LAYER_CACHE_PIXELS = 12_000_000
+
+
+def _remember_pixmap_cache(
+    cache: OrderedDict,
+    key: tuple,
+    pixmap: QPixmap,
+    max_pixels: int,
+) -> QPixmap:
+    cache[key] = pixmap
+    cache.move_to_end(key)
+    total = sum(
+        item.width() * item.height() for item in cache.values()
+    )
+    while len(cache) > 1 and total > max_pixels:
+        _old_key, old = cache.popitem(last=False)
+        total -= old.width() * old.height()
+    return pixmap
+
+
+def _prepare_disc_source_cached(
+    source: QPixmap, target_px: int
+) -> QPixmap:
+    target = max(16, int(target_px))
+    key = (source.cacheKey(), target)
+    cached = _DISC_SOURCE_CACHE.get(key)
+    if cached is not None:
+        _DISC_SOURCE_CACHE.move_to_end(key)
+        return cached
+    prepared = _prepare_disc_source(source, target)
+    return _remember_pixmap_cache(
+        _DISC_SOURCE_CACHE,
+        key,
+        prepared,
+        _DISC_SOURCE_CACHE_PIXELS,
+    )
+
+
+_GENERATED_PRINT_LOCK = threading.RLock()
+_GENERATED_PRINT_IMAGES: OrderedDict[tuple[str, str], QImage] = OrderedDict()
+_GENERATED_PRINT_IMAGE_PIXELS = 12_000_000
+_GENERATED_PRINT_SOURCES: OrderedDict[tuple[str, str], QPixmap] = (
+    OrderedDict()
+)
+_GENERATED_PRINT_WAITERS: dict[tuple[str, str], list] = {}
+_EMPTY_ANIM_PIXMAP: QPixmap | None = None
+
+
+def _empty_anim_pixmap() -> QPixmap:
+    global _EMPTY_ANIM_PIXMAP
+    if _EMPTY_ANIM_PIXMAP is None:
+        pixmap = QPixmap(8, 8)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        _EMPTY_ANIM_PIXMAP = pixmap
+    return _EMPTY_ANIM_PIXMAP
+
+
+def _remember_generated_print_image(
+    url: str, size: str, image: QImage | None = None
+) -> None:
+    key = (url, size)
+    if image is None:
+        try:
+            image = render_generated_cover_print_url(url, size)
+        except Exception:  # noqa: BLE001
+            return
+    if image is None or image.isNull():
+        return
+    with _GENERATED_PRINT_LOCK:
+        _GENERATED_PRINT_IMAGES[key] = image
+        _GENERATED_PRINT_IMAGES.move_to_end(key)
+        total = sum(
+            item.width() * item.height()
+            for item in _GENERATED_PRINT_IMAGES.values()
+        )
+        while (
+            len(_GENERATED_PRINT_IMAGES) > 1
+            and total > _GENERATED_PRINT_IMAGE_PIXELS
+        ):
+            _old_key, old = _GENERATED_PRINT_IMAGES.popitem(last=False)
+            total -= old.width() * old.height()
+
+
+def _request_generated_print_image(
+    url: str, size: str, on_ready
+) -> None:  # noqa: ANN001
+    key = (url, size)
+    with _GENERATED_PRINT_LOCK:
+        if key in _GENERATED_PRINT_IMAGES:
+            ready_now = True
+        else:
+            ready_now = False
+            _GENERATED_PRINT_WAITERS.setdefault(key, []).append(on_ready)
+    if ready_now:
+        try:
+            on_ready()
+        except RuntimeError:
+            pass
+        return
+
+    def done(image) -> None:  # noqa: ANN001
+        with _GENERATED_PRINT_LOCK:
+            callbacks = _GENERATED_PRINT_WAITERS.pop(key, [])
+        _remember_generated_print_image(url, size, image)
+        for callback in callbacks:
+            try:
+                callback()
+            except RuntimeError:
+                pass
+
+    def failed(_message: str) -> None:
+        with _GENERATED_PRINT_LOCK:
+            _GENERATED_PRINT_WAITERS.pop(key, None)
+
+    run_task(
+        render_generated_cover_print_url,
+        url,
+        size,
+        on_done=done,
+        on_error=failed,
+    )
+
+
+def _generated_print_source_pixmap(url: str, size: str) -> QPixmap | None:
+    key = (url, size)
+    cached = _GENERATED_PRINT_SOURCES.get(key)
+    if cached is not None:
+        _GENERATED_PRINT_SOURCES.move_to_end(key)
+        return cached
+    with _GENERATED_PRINT_LOCK:
+        image = _GENERATED_PRINT_IMAGES.get(key)
+    if image is None or image.isNull():
+        return None
+    pixmap = QPixmap.fromImage(image)
+    return _remember_pixmap_cache(
+        _GENERATED_PRINT_SOURCES,
+        key,
+        pixmap,
+        _GENERATED_PRINT_IMAGE_PIXELS,
+    )
+
+
+def _generated_surface_pixmap(variant: int, pixel_size: int) -> QPixmap:
+    px = max(16, int(pixel_size))
+    key = ("surface", int(variant), px)
+    cached = _GENERATED_LAYER_CACHE.get(key)
+    if cached is not None:
+        _GENERATED_LAYER_CACHE.move_to_end(key)
+        return cached
+    pixmap = QPixmap.fromImage(
+        render_blank_cover_surface(px, variant)
+    )
+    return _remember_pixmap_cache(
+        _GENERATED_LAYER_CACHE,
+        key,
+        pixmap,
+        _GENERATED_LAYER_CACHE_PIXELS,
+    )
 
 
 class CoverLoader(QObject):
@@ -333,6 +497,7 @@ class CoverLoader(QObject):
             image = render_generated_cover_url(url, size)
             if image.isNull():
                 return key, token, None
+            _remember_generated_print_image(url, size)
             return key, token, image
         except Exception:  # noqa: BLE001
             return key, token, None
@@ -533,7 +698,8 @@ class CoverView(QWidget):
         self._animated_mode: str | None = None
         self._disc_source: QPixmap | None = None
         self._disc_source_key: tuple[int, int] | None = None
-        self._generated_layer_cache: dict[tuple, QPixmap] = {}
+        self._static_anim_pixmap: QPixmap | None = None
+        self._static_anim_key: tuple | None = None
         self._spin_requested = False
         self._spin_angle = 0.0
         self._last_spin_tick = 0.0
@@ -567,6 +733,8 @@ class CoverView(QWidget):
         reset_spin_boost()
         if self._spin_angle != 0.0:
             self._spin_angle = 0.0
+            self._static_anim_pixmap = None
+            self._static_anim_key = None
             self.update()
 
     @property
@@ -582,6 +750,8 @@ class CoverView(QWidget):
             return
         self._animated_mode = mode
         self._rendered = None
+        self._static_anim_pixmap = None
+        self._static_anim_key = None
         if (
             mode is not None
             and self._pixmap is None
@@ -680,7 +850,7 @@ class CoverView(QWidget):
             and self._disc_source_key == key
         ):
             return self._disc_source
-        prepared = _prepare_disc_source(source, target_px)
+        prepared = _prepare_disc_source_cached(source, target_px)
         self._disc_source = prepared
         self._disc_source_key = key
         return prepared
@@ -702,15 +872,6 @@ class CoverView(QWidget):
             return None
         digest, title = parse_generated_cover_url(url)
         return cover_variant_for_digest(digest), title
-
-    def _remember_generated_layer(
-        self, key: tuple, pixmap: QPixmap
-    ) -> QPixmap:
-        cache = self._generated_layer_cache
-        cache[key] = pixmap
-        while len(cache) > 8:
-            cache.pop(next(iter(cache)))
-        return pixmap
 
     def _generated_cover_layers(
         self, mode: str, supersample: int
@@ -734,26 +895,38 @@ class CoverView(QWidget):
                 )
             ),
         )
-        print_key = ("print", self._url, mode, print_px)
-        print_pixmap = self._generated_layer_cache.get(print_key)
-        if print_pixmap is None:
-            print_pixmap = self._remember_generated_layer(
-                print_key,
-                QPixmap.fromImage(
-                    render_blank_cover_print(print_px, variant, title)
-                ),
+        print_source = _generated_print_source_pixmap(self._url, self._size)
+        if print_source is not None:
+            print_pixmap = _prepare_disc_source_cached(
+                print_source, print_px
             )
+        else:
+            print_pixmap = _empty_anim_pixmap()
         surface_px = max(16, int(round(side * dpr)))
-        surface_key = ("surface", self._url, surface_px)
-        surface = self._generated_layer_cache.get(surface_key)
-        if surface is None:
-            surface = self._remember_generated_layer(
-                surface_key,
-                QPixmap.fromImage(
-                    render_blank_cover_surface(surface_px, variant)
-                ),
-            )
+        surface = _generated_surface_pixmap(variant, surface_px)
         return print_pixmap, surface
+
+    def _animated_cache_key(
+        self, mode: str, width: int, height: int, dpr: float
+    ) -> tuple:
+        if self._generated_cover_info() is not None:
+            source_key: object = ("generated", self._url)
+        else:
+            pixmap = self._pixmap
+            source_key = (
+                "pixmap",
+                pixmap.cacheKey()
+                if pixmap is not None and not pixmap.isNull()
+                else 0,
+            )
+        return (
+            mode,
+            width,
+            height,
+            round(max(1.0, dpr), 3),
+            round(self._spin_angle % 360.0, 4),
+            source_key,
+        )
 
     def _paint_animated(self) -> None:
         mode = self._animated_mode
@@ -761,22 +934,34 @@ class CoverView(QWidget):
             return
         if self._pixmap is None and not self._requested:
             self._ensure_source()
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        painter.setRenderHint(
-            QPainter.RenderHint.SmoothPixmapTransform, True
-        )
-        overlay = animated_overlay(
-            mode,
-            min(self.width(), self.height()),
-            self.devicePixelRatioF(),
-        )
+        width = max(1, int(self.width()))
+        height = max(1, int(self.height()))
+        dpr = max(1.0, self.devicePixelRatioF())
+        side = float(min(width, height))
+        spinning = self._spin_timer.isActive()
         blur = self._motion_blur_strength()
-        supersample = art_supersample_factor(
-            min(self.width(), self.height()),
-            self.devicePixelRatioF(),
-            blur,
-        )
+
+        if not spinning:
+            cache_key = self._animated_cache_key(
+                mode, width, height, dpr
+            )
+            cached = self._static_anim_pixmap
+            if cached is not None and self._static_anim_key == cache_key:
+                painter = QPainter(self)
+                painter.drawPixmap(0, 0, cached)
+                painter.end()
+                return
+            angle_mod = self._spin_angle % 90.0
+            axis_aligned = min(angle_mod, 90.0 - angle_mod) < 0.01
+            supersample = (
+                1
+                if axis_aligned
+                else art_supersample_factor(side, dpr, 0.0)
+            )
+        else:
+            cache_key = None
+            supersample = art_supersample_factor(side, dpr, blur)
+
         backdrop: QPixmap | None = None
         generated = self._generated_cover_layers(mode, supersample)
         if generated is not None:
@@ -787,10 +972,51 @@ class CoverView(QWidget):
                 source = None
             if source is not None:
                 source = self._disc_source_for_size(source, supersample)
+
+        if not spinning:
+            px_w = max(1, int(round(width * dpr)))
+            px_h = max(1, int(round(height * dpr)))
+            frame = QPixmap(px_w, px_h)
+            frame.fill(Qt.GlobalColor.transparent)
+            frame.setDevicePixelRatio(dpr)
+            frame_painter = QPainter(frame)
+            frame_painter.setRenderHint(
+                QPainter.RenderHint.Antialiasing, True
+            )
+            frame_painter.setRenderHint(
+                QPainter.RenderHint.SmoothPixmapTransform, True
+            )
+            overlay = animated_overlay(mode, side, dpr)
+            paint_animated_cover(
+                frame_painter,
+                width,
+                height,
+                mode,
+                self._spin_angle,
+                source,
+                overlay,
+                0.0,
+                supersample,
+                backdrop,
+            )
+            frame_painter.end()
+            self._static_anim_pixmap = frame
+            self._static_anim_key = cache_key
+            painter = QPainter(self)
+            painter.drawPixmap(0, 0, frame)
+            painter.end()
+            return
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(
+            QPainter.RenderHint.SmoothPixmapTransform, True
+        )
+        overlay = animated_overlay(mode, side, dpr)
         paint_animated_cover(
             painter,
-            self.width(),
-            self.height(),
+            width,
+            height,
             mode,
             self._spin_angle,
             source,
@@ -815,7 +1041,8 @@ class CoverView(QWidget):
         self._rendered = None
         self._disc_source = None
         self._disc_source_key = None
-        self._generated_layer_cache.clear()
+        self._static_anim_pixmap = None
+        self._static_anim_key = None
         if key:
             if self._animated_mode is not None:
                 self._ensure_source()
@@ -835,7 +1062,8 @@ class CoverView(QWidget):
         self._rendered = None
         self._disc_source = None
         self._disc_source_key = None
-        self._generated_layer_cache.clear()
+        self._static_anim_pixmap = None
+        self._static_anim_key = None
         self.update()
         if pixmap is not None and not pixmap.isNull():
             self.pixmapChanged.emit(pixmap)
@@ -853,7 +1081,8 @@ class CoverView(QWidget):
         self._rendered = None
         self._disc_source = None
         self._disc_source_key = None
-        self._generated_layer_cache.clear()
+        self._static_anim_pixmap = None
+        self._static_anim_key = None
         self.update()
 
     def _release_request(self) -> None:
@@ -932,6 +1161,19 @@ class CoverView(QWidget):
         self._cover_retry_attempts = 0
         self._pixmap = pixmap
         self._rendered = None
+        self._static_anim_pixmap = None
+        self._static_anim_key = None
+        if self._animated_mode is not None and self._generated_cover_info():
+            url = self._url
+            size = self._size
+
+            def ready() -> None:
+                if self._url == url and self._size == size:
+                    self._static_anim_pixmap = None
+                    self._static_anim_key = None
+                    self.update()
+
+            _request_generated_print_image(url, size, ready)
         self.update()
         self.pixmapChanged.emit(pixmap)
 
@@ -948,7 +1190,8 @@ class CoverView(QWidget):
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
         self._rendered = None
-        self._generated_layer_cache.clear()
+        self._static_anim_pixmap = None
+        self._static_anim_key = None
         if self._animated_mode is not None:
             if self._pixmap is None:
                 self._ensure_source()
