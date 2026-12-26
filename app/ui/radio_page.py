@@ -5641,7 +5641,7 @@ class RadioPage(QWidget):
     ) -> None:
         alpha_values = (200, 145, 145, 80) if light else (145, 105, 105, 60)
         middle_factor = 0.38 if light else 0.3
-        speed = 2.4
+        speed = 5.0
         tt = t * speed
 
         def drifted(
