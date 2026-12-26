@@ -5641,70 +5641,101 @@ class RadioPage(QWidget):
     ) -> None:
         alpha_values = (200, 145, 145, 80) if light else (145, 105, 105, 60)
         middle_factor = 0.38 if light else 0.3
+        speed = 2.4
+        tt = t * speed
 
         def drifted(
-            color: QColor, hue_amplitude: float, phase: float
+            color: QColor,
+            hue_amplitude: float,
+            phase: float,
+            value_amplitude: float = 0.0,
+            value_phase: float = 0.0,
         ) -> QColor:
-            if abs(t) < 1e-9 or not hue_amplitude:
+            if abs(t) < 1e-9 or not (hue_amplitude or value_amplitude):
                 return QColor(color)
             hue, sat, val, _alpha = color.getHsv()
             if hue < 0:
                 hue = 0
             shifted = (
-                hue + int(round(hue_amplitude * math.sin(t * phase)))
+                hue + int(round(hue_amplitude * math.sin(tt * phase)))
             ) % 360
+            if value_amplitude:
+                val = max(
+                    0,
+                    min(
+                        255,
+                        int(
+                            round(
+                                val
+                                * (
+                                    1.0
+                                    + value_amplitude
+                                    * math.sin(tt * value_phase)
+                                )
+                            )
+                        ),
+                    ),
+                )
             return QColor.fromHsv(shifted, sat, val)
 
         def pulse(value: float, amplitude: float, phase: float) -> int:
             if abs(t) < 1e-9:
                 return max(0, min(255, int(round(value))))
-            factor = 1.0 + amplitude * math.sin(t * phase)
+            factor = 1.0 + amplitude * math.sin(tt * phase)
             return max(0, min(255, int(round(value * factor))))
 
         specs = (
             (
                 colors[0],
-                0.035 * math.sin(t * 0.37),
-                0.030 * math.sin(t * 0.29),
-                1.35 + 0.08 * math.sin(t * 0.23),
+                0.06 * math.sin(tt * 0.37),
+                0.05 * math.sin(tt * 0.29),
+                1.35 + 0.15 * math.sin(tt * 0.23),
                 alpha_values[0],
-                0.10,
+                0.30,
                 0.31,
-                6.0,
+                10.0,
                 0.11,
+                0.16,
+                0.19,
             ),
             (
                 colors[1],
-                -0.40 + 0.14 * math.sin(t * 0.19),
-                -0.32 + 0.11 * math.sin(t * 0.23),
-                1.02 + 0.10 * math.sin(t * 0.27),
+                -0.40 + 0.22 * math.sin(tt * 0.19),
+                -0.32 + 0.18 * math.sin(tt * 0.23),
+                1.02 + 0.18 * math.sin(tt * 0.27),
                 alpha_values[1],
-                0.12,
+                0.34,
                 0.25,
-                8.0,
+                14.0,
                 0.14,
+                0.20,
+                0.21,
             ),
             (
                 colors[2],
-                0.40 + 0.14 * math.sin(t * 0.17),
-                0.34 + 0.11 * math.sin(t * 0.21),
-                1.02 + 0.10 * math.sin(t * 0.29),
+                0.40 + 0.22 * math.sin(tt * 0.17),
+                0.34 + 0.18 * math.sin(tt * 0.21),
+                1.02 + 0.18 * math.sin(tt * 0.29),
                 alpha_values[2],
-                0.12,
+                0.34,
                 0.23,
-                -8.0,
+                -14.0,
                 0.13,
+                0.20,
+                0.27,
             ),
             (
                 colors[1],
-                0.10 * math.sin(t * 0.26),
-                0.06 + 0.07 * math.sin(t * 0.22),
-                0.90 + 0.08 * math.sin(t * 0.19),
+                0.16 * math.sin(tt * 0.26),
+                0.06 + 0.11 * math.sin(tt * 0.22),
+                0.90 + 0.14 * math.sin(tt * 0.19),
                 alpha_values[3],
-                0.14,
+                0.36,
                 0.27,
-                7.0,
+                12.0,
                 0.17,
+                0.18,
+                0.15,
             ),
         )
         for (
@@ -5717,12 +5748,16 @@ class RadioPage(QWidget):
             alpha_phase,
             hue_amp,
             hue_phase,
+            value_amp,
+            value_phase,
         ) in specs:
             gradient = QRadialGradient(
                 QPointF(cx + dx * side, cy + dy * side),
                 side * max(0.2, scale),
             )
-            layer_color = drifted(color, hue_amp, hue_phase)
+            layer_color = drifted(
+                color, hue_amp, hue_phase, value_amp, value_phase
+            )
             start = QColor(layer_color)
             start.setAlpha(pulse(alpha, alpha_amp, alpha_phase))
             middle = QColor(layer_color)
@@ -5736,8 +5771,8 @@ class RadioPage(QWidget):
             gradient.setColorAt(1.0, end)
             painter.fillRect(rect, gradient)
 
-        top = drifted(colors[0], 5.0, 0.16)
-        top.setAlpha(pulse(44 if light else 18, 0.22, 0.20))
+        top = drifted(colors[0], 8.0, 0.16, 0.18, 0.22)
+        top.setAlpha(pulse(44 if light else 18, 0.55, 0.20))
         glow = QRadialGradient(QPointF(cx, cy - side * 0.1), side * 1.5)
         glow.setColorAt(0.0, top)
         glow.setColorAt(
