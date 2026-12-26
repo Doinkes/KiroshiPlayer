@@ -1577,7 +1577,7 @@ class RadioPage(QWidget):
         self.cover_menu_button = RoundButton(
             "more",
             36,
-            "Ещё",
+            "",
             style="cover_menu",
             parent=self.cover_holder,
         )
