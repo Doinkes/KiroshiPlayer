@@ -136,7 +136,6 @@ class Settings:
         "stream_quality": "hi-res",
         "equalizer_visible": True,
         "theme": "dark",
-        "animated_ambient": True,
         "use_monitor_refresh_rate": False,
         "wave_track_id": 0,
         "wave_position": 0,
@@ -752,14 +751,6 @@ class Settings:
     @theme.setter
     def theme(self, value: str) -> None:
         self.set("theme", value if value in {"dark", "light"} else "dark")
-
-    @property
-    def animated_ambient(self) -> bool:
-        return bool(self._data.get("animated_ambient", True))
-
-    @animated_ambient.setter
-    def animated_ambient(self, value: bool) -> None:
-        self.set("animated_ambient", bool(value))
 
     @property
     def use_monitor_refresh_rate(self) -> bool:

@@ -5282,9 +5282,6 @@ class MainPage(QWidget):
         self.radio_page.set_orbit_animated_covers(
             self.settings.orbit_animated_covers
         )
-        self.radio_page.set_animated_ambient(
-            self.settings.animated_ambient
-        )
         self.likes_page = TrackPage(self.loader)
         self.likes_page.viewChanged.connect(self._on_likes_view_changed)
         self.likes_page.animatedCoversChanged.connect(
@@ -14859,9 +14856,6 @@ class MainPage(QWidget):
         dialog.themeChanged.connect(self.themeChangeRequested.emit)
         result = dialog.exec()
         set_high_refresh_enabled(self.settings.use_monitor_refresh_rate)
-        self.radio_page.set_animated_ambient(
-            self.settings.animated_ambient
-        )
         if result == dialog.RESULT_LOGIN:
             self.themeChangeRequested.emit(previous_theme)
             self.loginRequested.emit()
@@ -15013,9 +15007,6 @@ class MainPage(QWidget):
     def _apply_reset_settings(self) -> None:
         """Применяет сброшенные настройки к уже открытому приложению."""
         set_high_refresh_enabled(self.settings.use_monitor_refresh_rate)
-        self.radio_page.set_animated_ambient(
-            self.settings.animated_ambient
-        )
         self.themeChangeRequested.emit(self.settings.theme)
         self.volume_slider.blockSignals(True)
         self.volume_slider.setValue(self.settings.volume)
