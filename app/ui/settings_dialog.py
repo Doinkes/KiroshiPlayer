@@ -540,6 +540,19 @@ class SettingsDialog(QDialog):
             radio.toggled.connect(self._on_theme_toggled)
             theme_layout.addWidget(radio)
         theme_layout.addSpacing(6)
+        self.animated_ambient_check = self._check(
+            "Анимированный эмбиент обложки", content
+        )
+        theme_layout.addWidget(self.animated_ambient_check)
+        theme_layout.addWidget(
+            self._hint(
+                "Цветные пятна под обложкой в «Орбите» медленно плавают "
+                "и меняют оттенок. Немного повышает нагрузку на CPU.",
+                content,
+                indent=26,
+            )
+        )
+        theme_layout.addSpacing(6)
         self.high_refresh_check = self._check(
             "Использовать всю доступную частоту монитора для анимаций",
             content,
@@ -1345,6 +1358,9 @@ class SettingsDialog(QDialog):
             self.light_theme_radio.setChecked(True)
         self.dark_theme_radio.blockSignals(False)
         self.light_theme_radio.blockSignals(False)
+        self.animated_ambient_check.setChecked(
+            self.settings.animated_ambient
+        )
         self.high_refresh_check.setChecked(
             self.settings.use_monitor_refresh_rate
         )
@@ -1653,6 +1669,9 @@ class SettingsDialog(QDialog):
         settings.tempo_engine = self._tempo_engine()
         settings.theme = (
             "dark" if self.dark_theme_radio.isChecked() else "light"
+        )
+        settings.animated_ambient = (
+            self.animated_ambient_check.isChecked()
         )
         settings.use_monitor_refresh_rate = (
             self.high_refresh_check.isChecked()

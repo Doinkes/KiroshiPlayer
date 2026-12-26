@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+import time
 from dataclasses import dataclass
 
 from PySide6.QtCore import (
@@ -1742,6 +1744,15 @@ class RadioPage(QWidget):
 
         self._buffering = False
         self._ambient_enabled = True
+        self._ambient_animated = True
+        self._ambient_phase = 0.0
+        self._ambient_last_tick = 0.0
+        self._ambient_bg_pixmap: QPixmap | None = None
+        self._ambient_bg_key: tuple | None = None
+        self._ambient_timer = QTimer(self)
+        self._ambient_timer.setInterval(40)
+        self._ambient_timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self._ambient_timer.timeout.connect(self._advance_ambient)
         self._busy_delay = QTimer(self)
         self._busy_delay.setSingleShot(True)
         self._busy_delay.timeout.connect(self._activate_busy)
@@ -3379,6 +3390,7 @@ class RadioPage(QWidget):
         if hasattr(self, "_cover_menu_timer"):
             self._cover_menu_timer.start()
         self._schedule_resize_repaint()
+        self._sync_ambient_timer()
         QTimer.singleShot(0, self._layout_nav)
 
     def _schedule_resize_repaint(self) -> None:
@@ -3467,7 +3479,7 @@ class RadioPage(QWidget):
         self._layout_nav()
 
     def show_albums(self, show: bool) -> None:
-        self._ambient_enabled = not show
+        self._set_ambient_enabled(not show)
         self._albums_visible = bool(show)
         if show:
             self._collapse_sound_panel()
@@ -3526,7 +3538,7 @@ class RadioPage(QWidget):
         self._raise_timer_panel()
 
     def show_album(self, show: bool) -> None:
-        self._ambient_enabled = not show
+        self._set_ambient_enabled(not show)
         self._album_visible = bool(show)
         if show:
             self._collapse_sound_panel()
@@ -3628,7 +3640,7 @@ class RadioPage(QWidget):
 
     def show_disk(self, show: bool) -> None:
         show = bool(show)
-        self._ambient_enabled = not show
+        self._set_ambient_enabled(not show)
         if show:
             self.search_overlay.hide()
             self.likes_overlay.hide()
@@ -3706,7 +3718,7 @@ class RadioPage(QWidget):
             self.timer_panel.raise_()
 
     def show_likes(self, show: bool) -> None:
-        self._ambient_enabled = not show
+        self._set_ambient_enabled(not show)
         if show:
             self.search_overlay.hide()
             self.disk_overlay.hide()
@@ -3736,11 +3748,69 @@ class RadioPage(QWidget):
             self._raise_download_indicator()
         self.update()
 
-    def set_ambient_enabled(self, enabled: bool) -> None:
+    def _set_ambient_enabled(self, enabled: bool) -> None:
         enabled = bool(enabled)
         if self._ambient_enabled == enabled:
             return
         self._ambient_enabled = enabled
+        self._sync_ambient_timer()
+
+    def set_ambient_enabled(self, enabled: bool) -> None:
+        enabled = bool(enabled)
+        if self._ambient_enabled == enabled:
+            self._sync_ambient_timer()
+            return
+        self._set_ambient_enabled(enabled)
+        self.update()
+
+    def set_animated_ambient(self, enabled: bool) -> None:
+        enabled = bool(enabled)
+        if enabled == getattr(self, "_ambient_animated", True):
+            self._sync_ambient_timer()
+            return
+        self._ambient_animated = enabled
+        self._ambient_phase = 0.0
+        self._ambient_last_tick = 0.0
+        self._sync_ambient_timer()
+        self.update()
+
+    def _ambient_should_run(self) -> bool:
+        if not getattr(self, "_ambient_animated", False):
+            return False
+        if not getattr(self, "_ambient_enabled", False):
+            return False
+        if getattr(self, "_active_tab", None) != "wave":
+            return False
+        if not self.isVisible():
+            return False
+        try:
+            window = self.window()
+            if window is not None and window.isMinimized():
+                return False
+        except RuntimeError:
+            return False
+        return True
+
+    def _sync_ambient_timer(self) -> None:
+        timer = getattr(self, "_ambient_timer", None)
+        if timer is None:
+            return
+        if self._ambient_should_run():
+            if not timer.isActive():
+                self._ambient_last_tick = time.perf_counter()
+                timer.start()
+        elif timer.isActive():
+            timer.stop()
+
+    def _advance_ambient(self) -> None:
+        now = time.perf_counter()
+        last = self._ambient_last_tick or now
+        self._ambient_last_tick = now
+        if not self._ambient_should_run():
+            self._sync_ambient_timer()
+            return
+        dt = max(0.0, min(0.25, now - last))
+        self._ambient_phase = (self._ambient_phase + dt) % 86400.0
         self.update()
 
     def ensure_player_visible(self) -> None:
@@ -3907,7 +3977,7 @@ class RadioPage(QWidget):
     def show_search(self, show: bool) -> None:
         """Показывает вкладку «Поиск» или возвращает экран орбиты."""
         show = bool(show)
-        self._ambient_enabled = not show
+        self._set_ambient_enabled(not show)
         if show:
             self.album_overlay.hide()
             self._album_visible = False
@@ -4885,13 +4955,13 @@ class RadioPage(QWidget):
 
     def changeEvent(self, event) -> None:  # noqa: N802, ANN001
         super().changeEvent(event)
-        if (
-            event.type() == QEvent.Type.WindowStateChange
-            and self.window().isMinimized()
-        ):
-            self._reset_nav_hover()
+        if event.type() == QEvent.Type.WindowStateChange:
+            self._sync_ambient_timer()
+            if self.window().isMinimized():
+                self._reset_nav_hover()
 
     def hideEvent(self, event) -> None:  # noqa: N802, ANN001
+        self._ambient_timer.stop()
         self._nav_hover_timer.stop()
         self._nav_cursor_timer.stop()
         if hasattr(self, "_cover_menu_timer"):
@@ -5006,6 +5076,7 @@ class RadioPage(QWidget):
         self._layout_pinned_waves()
         if hasattr(self, "more_button"):
             self._apply_local_player_buttons()
+        self._sync_ambient_timer()
         self.update()
 
     def set_current_album_downloaded(self, downloaded: bool) -> None:
@@ -5557,6 +5628,182 @@ class RadioPage(QWidget):
             self.cover.mapTo(self, QPoint(0, 0)), self.cover.size()
         )
 
+    def _paint_ambient_layers(
+        self,
+        painter: QPainter,
+        rect: QRect,
+        cx: float,
+        cy: float,
+        side: float,
+        colors: list[QColor],
+        light: bool,
+        t: float,
+    ) -> None:
+        alpha_values = (200, 145, 145, 80) if light else (145, 105, 105, 60)
+        middle_factor = 0.38 if light else 0.3
+
+        def drifted(
+            color: QColor, hue_amplitude: float, phase: float
+        ) -> QColor:
+            if abs(t) < 1e-9 or not hue_amplitude:
+                return QColor(color)
+            hue, sat, val, _alpha = color.getHsv()
+            if hue < 0:
+                hue = 0
+            shifted = (
+                hue + int(round(hue_amplitude * math.sin(t * phase)))
+            ) % 360
+            return QColor.fromHsv(shifted, sat, val)
+
+        def pulse(value: float, amplitude: float, phase: float) -> int:
+            if abs(t) < 1e-9:
+                return max(0, min(255, int(round(value))))
+            factor = 1.0 + amplitude * math.sin(t * phase)
+            return max(0, min(255, int(round(value * factor))))
+
+        specs = (
+            (
+                colors[0],
+                0.035 * math.sin(t * 0.37),
+                0.030 * math.sin(t * 0.29),
+                1.35 + 0.08 * math.sin(t * 0.23),
+                alpha_values[0],
+                0.10,
+                0.31,
+                6.0,
+                0.11,
+            ),
+            (
+                colors[1],
+                -0.40 + 0.14 * math.sin(t * 0.19),
+                -0.32 + 0.11 * math.sin(t * 0.23),
+                1.02 + 0.10 * math.sin(t * 0.27),
+                alpha_values[1],
+                0.12,
+                0.25,
+                8.0,
+                0.14,
+            ),
+            (
+                colors[2],
+                0.40 + 0.14 * math.sin(t * 0.17),
+                0.34 + 0.11 * math.sin(t * 0.21),
+                1.02 + 0.10 * math.sin(t * 0.29),
+                alpha_values[2],
+                0.12,
+                0.23,
+                -8.0,
+                0.13,
+            ),
+            (
+                colors[1],
+                0.10 * math.sin(t * 0.26),
+                0.06 + 0.07 * math.sin(t * 0.22),
+                0.90 + 0.08 * math.sin(t * 0.19),
+                alpha_values[3],
+                0.14,
+                0.27,
+                7.0,
+                0.17,
+            ),
+        )
+        for (
+            color,
+            dx,
+            dy,
+            scale,
+            alpha,
+            alpha_amp,
+            alpha_phase,
+            hue_amp,
+            hue_phase,
+        ) in specs:
+            gradient = QRadialGradient(
+                QPointF(cx + dx * side, cy + dy * side),
+                side * max(0.2, scale),
+            )
+            layer_color = drifted(color, hue_amp, hue_phase)
+            start = QColor(layer_color)
+            start.setAlpha(pulse(alpha, alpha_amp, alpha_phase))
+            middle = QColor(layer_color)
+            middle.setAlpha(
+                pulse(alpha * middle_factor, alpha_amp, alpha_phase)
+            )
+            end = QColor(layer_color)
+            end.setAlpha(0)
+            gradient.setColorAt(0.0, start)
+            gradient.setColorAt(0.42, middle)
+            gradient.setColorAt(1.0, end)
+            painter.fillRect(rect, gradient)
+
+        top = drifted(colors[0], 5.0, 0.16)
+        top.setAlpha(pulse(44 if light else 18, 0.22, 0.20))
+        glow = QRadialGradient(QPointF(cx, cy - side * 0.1), side * 1.5)
+        glow.setColorAt(0.0, top)
+        glow.setColorAt(
+            1.0,
+            QColor(243, 243, 247, 0) if light else QColor(8, 8, 11, 0),
+        )
+        painter.fillRect(rect, glow)
+
+    def _ambient_frame_pixmap(
+        self,
+        width: int,
+        height: int,
+        cx: float,
+        cy: float,
+        side: float,
+        colors: list[QColor],
+        light: bool,
+        t: float,
+    ) -> QPixmap:
+        key = (
+            width,
+            height,
+            light,
+            tuple(color.rgba() for color in colors),
+            round(cx, 2),
+            round(cy, 2),
+            round(side, 2),
+            round(t, 3),
+        )
+        if self._ambient_bg_pixmap is not None and self._ambient_bg_key == key:
+            return self._ambient_bg_pixmap
+        scale = min(
+            1.0,
+            260.0 / max(1, width),
+            260.0 / max(1, height),
+        )
+        img_w = max(1, min(width, int(round(width * scale))))
+        img_h = max(
+            1, min(height, int(round(img_w * height / max(1, width))))
+        )
+        factor = img_w / max(1, width)
+        image = QImage(
+            img_w, img_h, QImage.Format.Format_ARGB32_Premultiplied
+        )
+        image.fill(Qt.GlobalColor.transparent)
+        image_painter = QPainter(image)
+        image_painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        image_painter.setRenderHint(
+            QPainter.RenderHint.SmoothPixmapTransform, True
+        )
+        self._paint_ambient_layers(
+            image_painter,
+            QRect(0, 0, img_w, img_h),
+            cx * factor,
+            cy * factor,
+            side * factor,
+            colors,
+            light,
+            t,
+        )
+        image_painter.end()
+        pixmap = QPixmap.fromImage(image)
+        self._ambient_bg_pixmap = pixmap
+        self._ambient_bg_key = key
+        return pixmap
+
     def paintEvent(self, event) -> None:  # noqa: N802, ANN001
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -5579,42 +5826,41 @@ class RadioPage(QWidget):
         ]
         if light:
             colors = [self._vivid(color) for color in colors]
-            layers = (
-                (colors[0], 0.0, 0.0, 1.35, 200),
-                (colors[1], -0.40, -0.32, 1.02, 145),
-                (colors[2], 0.40, 0.34, 1.02, 145),
-                (colors[1], 0.0, 0.06, 0.9, 80),
+        t = (
+            float(self._ambient_phase)
+            if getattr(self, "_ambient_animated", False)
+            else 0.0
+        )
+        if self._ambient_animated:
+            frame = self._ambient_frame_pixmap(
+                self.width(),
+                self.height(),
+                float(cx),
+                float(cy),
+                float(side),
+                colors,
+                light,
+                t,
             )
-            middle_factor = 0.38
+            painter.setRenderHint(
+                QPainter.RenderHint.SmoothPixmapTransform, True
+            )
+            painter.drawPixmap(
+                self.rect(),
+                frame,
+                QRect(0, 0, frame.width(), frame.height()),
+            )
         else:
-            layers = (
-                (colors[0], 0.0, 0.0, 1.35, 145),
-                (colors[1], -0.40, -0.32, 1.02, 105),
-                (colors[2], 0.40, 0.34, 1.02, 105),
-                (colors[1], 0.0, 0.06, 0.9, 60),
+            self._paint_ambient_layers(
+                painter,
+                self.rect(),
+                float(cx),
+                float(cy),
+                float(side),
+                colors,
+                light,
+                0.0,
             )
-            middle_factor = 0.3
-        for color, dx, dy, scale, alpha in layers:
-            gradient = QRadialGradient(
-                QPointF(cx + dx * side, cy + dy * side), side * scale
-            )
-            start = QColor(color)
-            start.setAlpha(alpha)
-            middle = QColor(color)
-            middle.setAlpha(int(alpha * middle_factor))
-            end = QColor(color)
-            end.setAlpha(0)
-            gradient.setColorAt(0.0, start)
-            gradient.setColorAt(0.42, middle)
-            gradient.setColorAt(1.0, end)
-            painter.fillRect(self.rect(), gradient)
-
-        top = QColor(colors[0])
-        top.setAlpha(44 if light else 18)
-        glow = QRadialGradient(QPointF(cx, cy - side * 0.1), side * 1.5)
-        glow.setColorAt(0.0, top)
-        glow.setColorAt(1.0, QColor(243, 243, 247, 0) if light else QColor(8, 8, 11, 0))
-        painter.fillRect(self.rect(), glow)
 
         if not self.timer_panel.isVisible() and not self._orbit_animated_covers:
             if self._cover_shadow_pix is None:
